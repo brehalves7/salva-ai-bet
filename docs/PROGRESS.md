@@ -1,0 +1,71 @@
+# PROGRESS.md — Histórico de Entregas e Roadmap
+
+## Status Atual: PR #2 Concluído ✅
+
+### PR #1 — Fundação Completa, Landing Page & Raio-X Estatístico
+**Status:** Concluído e validado com `npx prisma generate` e `npm run build`.
+
+#### Entregas realizadas no PR #1:
+- **Memória & Documentação:**
+  - `CLAUDE.md` na raiz instruindo leitura obrigatória de `docs/PRD.md` e `docs/PROGRESS.md`.
+  - `docs/PRD.md` com especificação completa do Salva Aí Bet (Banca `R$`/`u`, WhatsApp/Telegram via n8n, classificação de apostas, Raio-X Estatístico e CRM Admin).
+  - `docs/PROGRESS.md` e `.env.example` atualizados.
+- **Banco de Dados & Bibliotecas Base (`prisma/schema.prisma` + `src/lib/`):**
+  - Modelagem granular PostgreSQL com enums (`Role`, `PlanStatus`, `BetType`, `BetStatus`, `BetSource`, `MediaType`, `MarketCategory`) e models (`User`, `Session`, `Account`, `Verification`, `Subscription`, `Bankroll`, `Bet`, `BetSelection`, `CrmLog`).
+  - `src/lib/prisma.ts` (singleton Prisma Client com `@prisma/adapter-pg`).
+  - `src/lib/normalize.ts` (`normalizeEntityName` removendo acentos, espaços extras e sufixos `FC`, `CF`, `EC`, `SC`, `AC`).
+  - `src/lib/utils.ts` (`cn`, formatação `BRL`, formatação de unidades `u` e cálculos de probabilidade/ROI).
+- **Autenticação & Webhooks (`src/lib/auth.ts` + `src/app/api/`):**
+  - Better Auth configurado em `src/lib/auth.ts` e `src/app/api/auth/[...all]/route.ts`, com `databaseHooks.user.create.after` gerando `linkCode` (`SAB-XXXX`), `trialEndsAt` (+7 dias) e criando `"Banca Principal"` padrão.
+  - `src/app/api/webhooks/n8n/bet-ingest/route.ts` com validação `x-webhook-secret`, idempotência por `externalMessageId`, validação de usuário/assinatura (`TRIAL`/`ACTIVE`), classificação automática (`CRIAR_APOSTA`, `SIMPLES`, `DUPLA`, `TRIPLA`, `MULTIPLA`), normalização, cálculo de `units`, transação Prisma e atualização de `lastInteractionAt`.
+  - `src/app/api/webhooks/billing/route.ts` com validação de `BILLING_WEBHOOK_SECRET`, atualização de `User.planStatus`, `Subscription` e registro em `CrmLog`.
+- **Frontend Dark Fintech Esportiva (`src/app/` + `src/components/`):**
+  - Landing Page (`src/app/page.tsx` + `src/components/landing/`): `Navbar`, `HeroSection`, `HowItWorks`, `FeaturesGrid`, `PricingSection`, `Footer` (aviso +18).
+  - Autenticação (`src/app/(auth)/login/page.tsx` e `src/app/(auth)/register/page.tsx`) conectada ao Better Auth.
+  - Dashboard Shell (`src/app/dashboard/layout.tsx`) com sidebar, código `SAB-XXXX`, status do bot e navegação para `Visão Geral`, `Raio-X & Probabilidades` e `CRM Admin`.
+  - Visão Geral (`src/app/dashboard/page.tsx`) com KPIs (`Banca Principal`, `ROI Geral`, `Winrate Real`, `Unidade Base (u)`) e listagem de bilhetes recentes.
+  - Aba Raio-X & Probabilidades (`src/app/dashboard/analytics/page.tsx` + `src/components/analytics/`): `XRayFilterBar`, `ProbabilityCards`, `TopMarketsRanking`, `SelectionHistoryTable`.
+  - CRM Admin (`src/app/admin/crm/page.tsx`) com métricas (`Trial`, `Ativos`, `Inativos +5 dias`, `MRR`) e tabela de assinantes.
+
+---
+
+## PR #2 — Banco Real, Sessão/Roles & API de Apostas ✅ (2026-12-08)
+**Status:** Concluído e validado com `npx prisma generate` e `npm run build`. Aplicado na pasta oficial do projeto.
+
+### Painel, Raio-X e CRM lendo o PostgreSQL ✅ (2026-12-08)
+- `src/lib/view-types.ts`: formatos serializáveis (`BankrollView`, `BetView`, `SelectionView`, `SubscriberView`). `demo-data.ts` mantém aliases `Demo*` e fica sem uso nas telas (base para seed).
+- `src/lib/session.ts`: `getCurrentSession` (cache por request), `requireUser`, `requireAdmin` (checagem defensiva nas pages; a proteção principal fica nos layouts).
+- `src/lib/queries/bets.ts`: `getDefaultBankroll` e `getUserBets` (Bet + BetSelection, Decimal -> number, `ticketReason` derivado das pernas RED do bilhete).
+- `src/lib/queries/crm.ts`: `getCrmSubscribers` (assinatura mais recente, apostas 30d via `_count`, MRR só de contas e assinaturas ACTIVE; planos "anual" divididos por 12).
+- Pages viraram Server Components: `/dashboard` -> `DashboardOverview`, `/dashboard/analytics` -> `XRayView`, `/admin/crm` -> `CrmView` (componentes cliente com a mesma UI). Estado vazio quando o usuário não tem apostas.
+- Validado: `npx prisma generate`, `tsc --noEmit`, `eslint` e `npm run build` sem erros. Ainda não testado contra um Postgres com dados.
+
+### Proteção de rotas e roles ✅ (2026-12-08)
+- `src/proxy.ts`: checagem otimista por cookie; sem cookie em `/dashboard/*` ou `/admin/*` redireciona para `/login?next=<rota>`.
+- `src/app/dashboard/layout.tsx`: Server Component com `auth.api.getSession`; sem sessão → `/login`. Passa nome, e-mail, `linkCode`, `planStatus` e `isAdmin` reais ao `DashboardShell`.
+- `src/app/admin/layout.tsx`: exige sessão e `role === "ADMIN"` (não admin → `/dashboard`). Renderiza o `DashboardShell` para todo `/admin/*`.
+- `src/app/(auth)/layout.tsx`: sessão válida em `/login` e `/register` → `/dashboard` (feito no servidor para evitar loop com cookie expirado).
+- `login/page.tsx`: após login volta para `?next=` (só caminhos internos).
+- `DashboardShell`: item "CRM Admin" só para admin; sem dados fictícios por padrão.
+- `src/lib/auth.ts`: em produção lança erro se `BETTER_AUTH_SECRET` não estiver definido (exceto durante `next build`).
+- Para promover um admin: `UPDATE "User" SET role = 'ADMIN' WHERE email = '...';`
+
+### API de apostas pelo site ✅ (2026-12-08)
+- `src/lib/api-session.ts`: `requireApiUser()` (sessão via `auth.api.getSession` + plano do banco, responde 401 em JSON), `hasActivePlan()` (mesma regra do webhook n8n).
+- `src/lib/bets.ts`: validação de seleções com `normalizeEntityName()`, `deriveSettlement()` (status do bilhete derivado das pernas), `manualSettlement()` (CASHOUT/forçado) e `recalculateBet()`.
+- `GET /api/bets`: lista paginada do usuário com filtros `status`, `type`, `source`, `bankrollId`, `marketCategory`, `team`, `player`, `from`, `to`, `page`, `pageSize` (máx. 100).
+- `POST /api/bets`: bilhete manual (`WEB`/`MANUAL`), classifica tipo, calcula `units`/`potentialReturn`, `totalOdd` = produto das odds quando omitida (fora de Criar Aposta), aceita pernas já liquidadas, `CrmLog` `BET_CREATED_WEB`. Plano inativo/trial expirado → 403.
+- `GET | PATCH | DELETE /api/bets/[id]`: detalhe, edição (stake, odd, casa, banca, `selections` substitui todas) com recálculo completo, exclusão com `CrmLog` `BET_DELETED_WEB`.
+- `PATCH /api/bets/[id]/settle`: `{ selections: [{ id, status }], status?, cashoutReturn? }`. `CASHOUT` exige `cashoutReturn`; `"AUTO"` volta a derivar das pernas.
+- `PATCH /api/selections/[id]`: `{ status }` liquida uma perna e devolve o bilhete recalculado.
+- **Regra de liquidação:** perna `RED` → bilhete `RED`; alguma `PENDING` → `PENDING`; todas `VOID` → `VOID`; todas `GREEN` → `totalOdd`. Com `VOID`/`HALF_*` a odd efetiva é o produto (GREEN = odd, VOID = 1, HALF_GREEN = (1+odd)/2, HALF_RED = 0,5); em múltipla sem odd por perna responde 422 pedindo status manual. `CASHOUT` mantém o valor manual.
+- Validado com `prisma generate`, `npm run build`, `eslint` e testes manuais contra PostgreSQL local (cadastro real Better Auth, criação, liquidação, cashout, filtros, isolamento entre usuários).
+
+---
+
+## Próximo Passo Exato: PR #3 🚀
+
+### PR #3 — UI de Apostas no Painel
+1. Formulários no painel para criar, editar, excluir e liquidar apostas usando a API do PR #2 (chamar `router.refresh()` após mutações).
+2. Testar painel, Raio-X e CRM contra um PostgreSQL com dados reais (seed a partir de `demo-data.ts`).
+3. Mover agregações (KPIs, Raio-X, MRR) para consultas no banco se o volume de apostas crescer.
