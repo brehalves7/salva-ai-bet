@@ -20,7 +20,12 @@ import {
   Clock,
   ArrowRight,
   SlidersHorizontal,
+  Plus,
+  Gavel,
+  PencilLine,
 } from "lucide-react";
+import { NewBetDialog } from "@/components/bets/NewBetDialog";
+import { SettleBetDialog } from "@/components/bets/SettleBetDialog";
 import type { BankrollView, BetView } from "@/lib/view-types";
 import {
   cn,
@@ -59,6 +64,18 @@ function StatusPill({ status }: { status: BetStatus }) {
       return (
         <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-300">
           CASHOUT
+        </span>
+      );
+    case "HALF_GREEN":
+      return (
+        <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-300">
+          ½ GREEN
+        </span>
+      );
+    case "HALF_RED":
+      return (
+        <span className="inline-flex items-center gap-1 rounded-full border border-red-500/30 bg-red-500/10 px-2.5 py-0.5 text-[11px] font-semibold text-red-300">
+          ½ RED
         </span>
       );
     case "VOID":
@@ -127,6 +144,9 @@ export function DashboardOverview({
   bets: BetView[];
 }) {
   const [selectedType, setSelectedType] = useState<BetType | "ALL">("ALL");
+  const [newBetOpen, setNewBetOpen] = useState(false);
+  const [settlingId, setSettlingId] = useState<string | null>(null);
+  const settlingBet = settlingId ? bets.find((b) => b.id === settlingId) ?? null : null;
 
   const filteredBets = useMemo(() => {
     if (selectedType === "ALL") return bets;
@@ -185,6 +205,16 @@ export function DashboardOverview({
           </p>
         </div>
 
+        <div className="flex flex-col gap-2 sm:flex-row">
+        <button
+          type="button"
+          onClick={() => setNewBetOpen(true)}
+          disabled={!bankroll.id}
+          className="inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-500 px-4 py-2.5 text-sm font-semibold text-zinc-950 hover:bg-emerald-400 transition-colors disabled:opacity-50 cursor-pointer"
+        >
+          <Plus className="h-4 w-4" />
+          <span>Nova Aposta</span>
+        </button>
         <Link
           href="/dashboard/analytics"
           className="inline-flex items-center justify-center gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-2.5 text-sm font-semibold text-emerald-400 hover:bg-emerald-500/20 transition-colors"
@@ -193,6 +223,7 @@ export function DashboardOverview({
           <span>Abrir Raio-X Estatístico</span>
           <ArrowRight className="h-4 w-4" />
         </Link>
+        </div>
       </div>
 
       {/* KPI Cards */}
@@ -333,18 +364,19 @@ export function DashboardOverview({
                 <th className="px-4 py-3.5 font-semibold text-right">
                   Resultado
                 </th>
-                <th className="px-5 py-3.5 font-semibold text-center">Status</th>
+                <th className="px-4 py-3.5 font-semibold text-center">Status</th>
+                <th className="px-5 py-3.5 font-semibold text-right">Ações</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-zinc-800/70">
               {filteredBets.length === 0 ? (
                 <tr>
                   <td
-                    colSpan={7}
+                    colSpan={8}
                     className="px-5 py-12 text-center text-sm text-zinc-500"
                   >
                     {bets.length === 0
-                      ? "Nenhuma aposta registrada ainda. Envie seu primeiro bilhete pelo WhatsApp ou Telegram usando seu código de vínculo."
+                      ? "Nenhuma aposta registrada ainda. Clique em Nova Aposta ou envie seu primeiro bilhete pelo WhatsApp ou Telegram usando seu código de vínculo."
                       : "Nenhum bilhete deste tipo."}
                   </td>
                 </tr>
@@ -439,8 +471,30 @@ export function DashboardOverview({
                       )}
                     </td>
 
-                    <td className="px-5 py-4 text-center">
+                    <td className="px-4 py-4 text-center">
                       <StatusPill status={bet.status} />
+                    </td>
+
+                    <td className="px-5 py-4 text-right">
+                      {bet.status === "PENDING" ? (
+                        <button
+                          type="button"
+                          onClick={() => setSettlingId(bet.id)}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5 text-[11px] font-semibold text-amber-400 transition-colors hover:bg-amber-500/20 cursor-pointer"
+                        >
+                          <Gavel className="h-3.5 w-3.5" />
+                          Liquidar
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setSettlingId(bet.id)}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-800 px-2.5 py-1.5 text-[11px] font-medium text-zinc-400 transition-colors hover:text-zinc-100 cursor-pointer"
+                        >
+                          <PencilLine className="h-3.5 w-3.5" />
+                          Corrigir
+                        </button>
+                      )}
                     </td>
                   </tr>
                 );
@@ -450,6 +504,20 @@ export function DashboardOverview({
           </table>
         </div>
       </section>
+
+      <NewBetDialog
+        open={newBetOpen}
+        onClose={() => setNewBetOpen(false)}
+        bankroll={bankroll}
+      />
+      {settlingBet && (
+        <SettleBetDialog
+          key={settlingBet.id}
+          bet={settlingBet}
+          bankroll={bankroll}
+          onClose={() => setSettlingId(null)}
+        />
+      )}
     </div>
   );
 }

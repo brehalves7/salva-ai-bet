@@ -1,6 +1,6 @@
 # PROGRESS.md — Histórico de Entregas e Roadmap
 
-## Status Atual: PR #2 Concluído ✅
+## Status Atual: PR #3 Concluído ✅
 
 ### PR #1 — Fundação Completa, Landing Page & Raio-X Estatístico
 **Status:** Concluído e validado com `npx prisma generate` e `npm run build`.
@@ -63,9 +63,30 @@
 
 ---
 
-## Próximo Passo Exato: PR #3 🚀
+## PR #3 — Tela de Apostas e Liquidação por Seleção no Painel ✅ (2026-12-08)
+**Status:** Concluído e validado com `npx prisma generate`, `tsc --noEmit`, `eslint` e `npm run build`.
 
-### PR #3 — UI de Apostas no Painel
-1. Formulários no painel para criar, editar, excluir e liquidar apostas usando a API do PR #2 (chamar `router.refresh()` após mutações).
-2. Testar painel, Raio-X e CRM contra um PostgreSQL com dados reais (seed a partir de `demo-data.ts`).
+- `src/lib/settlement.ts`: `deriveSettlement`, `round2` e `BetValidationError` saíram de `src/lib/bets.ts` para um módulo sem Prisma em runtime (usado pela API e pela prévia no painel). `bets.ts` reexporta, a API não mudou.
+- `src/lib/bet-ui.ts`: rótulos (tipo, categoria, status), `parseDecimal` (aceita vírgula: `8,5`, `1.234,50`) e `readApiError`.
+- `src/components/bets/Modal.tsx`: modal base (Esc/clique fora fecha, trava scroll, bottom-sheet no celular).
+- `src/components/bets/NewBetDialog.tsx` (botão **Nova Aposta** no `/dashboard`, `POST /api/bets`):
+  - 1..30 seleções com Jogo, Time/Jogador (alternável), Categoria (Escanteios, Gols, Cartões, Resultado, Jogadores, Handicap, Outros), Mercado opcional (vazio gera `"Escanteios 8.5 - Flamengo"`), Linha e Odd.
+  - **Criar Aposta / Bet Builder**: um único Jogo para todas as pernas, odd por perna opcional e odd total obrigatória (exige 2+ seleções; com 1 vira Simples).
+  - Rodapé ao vivo: tipo (Simples/Dupla/Tripla/Múltipla/Criar Aposta), odd total (produto das odds ou valor digitado para odd turbinada), retorno potencial, lucro e unidades (`stake / unitValue`).
+- `src/components/bets/SettleBetDialog.tsx` (botão **Liquidar** em pendentes e **Corrigir** em liquidados):
+  - Status por seleção: Green, Red, Void, ½ Green, ½ Red, Pendente (+ atalhos "Todas Green/Red"). As pernas são sempre gravadas, então uma perna Green num bilhete Red alimenta o Raio-X.
+  - Resultado do bilhete: **Pelas seleções** (`status: "AUTO"`), **Cashout** (valor retornado obrigatório), **Meio Green**, **Meio Red** (`PATCH /api/bets/[id]/settle`).
+  - Prévia de status, retorno e lucro (R$ e u) com a mesma regra da API.
+  - Múltipla com perna VOID/meio e sem odd por perna (o 422 da API): o painel destaca as pernas sem odd e pede a odd delas, ou um resultado manual (Cashout/Meio). Com odds informadas, grava via `PATCH /api/bets/[id]` (substitui as pernas com status + odd) e, se o bilhete estava em cashout, volta para `AUTO`.
+  - Excluir bilhete (`DELETE /api/bets/[id]`) com confirmação.
+  - Após cada mutação: `toast` + `router.refresh()`.
+- `DashboardOverview`: botão Nova Aposta, coluna Ações e pílulas `½ GREEN` / `½ RED`.
+
+---
+
+## Próximo Passo Exato: PR #4 🚀
+
+### PR #4 — Edição de Bilhete, Seed e Testes com Dados Reais
+1. Editar bilhete pelo painel (stake, odds, casa, seleções) via `PATCH /api/bets/[id]`, reaproveitando o `NewBetDialog`.
+2. Seed a partir de `demo-data.ts` e teste ponta a ponta do painel, Raio-X e CRM contra PostgreSQL com dados.
 3. Mover agregações (KPIs, Raio-X, MRR) para consultas no banco se o volume de apostas crescer.
