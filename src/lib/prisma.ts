@@ -15,6 +15,11 @@ const pool =
   globalForPrisma.pgPool ??
   new Pool({
     connectionString,
+    // Supabase (pooler) derruba conexões ociosas: recicla antes e mantém TCP vivo.
+    max: 5,
+    idleTimeoutMillis: 10_000,
+    connectionTimeoutMillis: 15_000,
+    keepAlive: true,
   });
 
 const adapter = new PrismaPg(pool);
