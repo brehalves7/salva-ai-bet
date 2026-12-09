@@ -106,6 +106,30 @@ function selectionFromView(sel: SelectionView): SelectionDraft {
   };
 }
 
+/** Pré-preenchimento vindo do Radar ("Apostar neste jogo"). */
+export interface BetPrefill {
+  match: MatchSummary;
+  suggestion: {
+    marketCategory: MarketCategory;
+    market: string;
+    line: number | null;
+    teamName: string | null;
+  } | null;
+}
+
+function selectionFromPrefill({ match, suggestion }: BetPrefill): SelectionDraft {
+  const sel = emptySelection(match.matchName);
+  sel.picked = pickedFromMatch(match);
+  if (suggestion) {
+    sel.marketCategory = suggestion.marketCategory;
+    sel.market = suggestion.market;
+    sel.line = numberToInput(suggestion.line);
+    sel.entityKind = suggestion.marketCategory === "JOGADORES" ? "PLAYER" : "TEAM";
+    sel.entityName = sel.entityKind === "TEAM" ? suggestion.teamName ?? "" : "";
+  }
+  return sel;
+}
+
 /** Odd total só vira campo preenchido quando difere do produto das odds (odd turbinada / Criar Aposta). */
 function initialTotalOdd(bet: BetView): string {
   if (bet.type === "CRIAR_APOSTA") return numberToInput(bet.totalOdd);
@@ -134,16 +158,23 @@ export function NewBetDialog({
   onClose,
   bankroll,
   bet,
+  prefill,
 }: {
   open: boolean;
   onClose: () => void;
   bankroll: BankrollView;
   bet?: BetView;
+  /** Só na criação: jogo e mercado sugeridos pelo Radar. */
+  prefill?: BetPrefill;
 }) {
   const router = useRouter();
   const isEdit = Boolean(bet);
   const [selections, setSelections] = useState<SelectionDraft[]>(() =>
-    bet && bet.selections.length > 0 ? bet.selections.map(selectionFromView) : [emptySelection()]
+    bet && bet.selections.length > 0
+      ? bet.selections.map(selectionFromView)
+      : prefill
+        ? [selectionFromPrefill(prefill)]
+        : [emptySelection()]
   );
   const [betBuilder, setBetBuilder] = useState(bet?.type === "CRIAR_APOSTA");
   const [builderMatch, setBuilderMatch] = useState(

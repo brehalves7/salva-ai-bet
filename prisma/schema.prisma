@@ -79,12 +79,13 @@ model User {
   createdAt         DateTime   @default(now())
   updatedAt         DateTime   @updatedAt
 
-  sessions      Session[]
-  accounts      Account[]
-  subscriptions Subscription[]
-  bankrolls     Bankroll[]
-  bets          Bet[]
-  crmLogs       CrmLog[]
+  sessions       Session[]
+  accounts       Account[]
+  subscriptions  Subscription[]
+  bankrolls      Bankroll[]
+  bets           Bet[]
+  crmLogs        CrmLog[]
+  bettingProfile UserBettingProfile?
 
   @@index([planStatus])
   @@index([lastInteractionAt])
@@ -314,4 +315,33 @@ model SportsApiUsage {
   updatedAt DateTime       @updatedAt
 
   @@unique([provider, day])
+}
+
+// ─── Perfil do Apostador (Etapa 3A) ──────────────────────────────────────────
+
+enum BetDirection {
+  OVER
+  UNDER
+  BOTH
+}
+
+/// Preferências usadas pelo motor de aderência do Radar (1:1 com User).
+model UserBettingProfile {
+  id                 String       @id @default(cuid())
+  userId             String       @unique
+  /// Valores de `SportType` ("FOOTBALL", "NBA").
+  preferredSports    String[]
+  /// Valores de `MarketCategory` (ex.: "GOLS", "ESCANTEIOS").
+  favoriteMarkets    String[]
+  preferredDirection BetDirection @default(BOTH)
+  minOdd             Float?
+  maxOdd             Float?
+  /// Nomes como digitados; comparação sempre via normalizeEntityName().
+  favoriteLeagues    String[]
+  favoriteTeams      String[]
+  minSampleSize      Int          @default(3)
+  createdAt          DateTime     @default(now())
+  updatedAt          DateTime     @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 }

@@ -1,16 +1,25 @@
 # PROGRESS.md — Histórico de Entregas e Roadmap
 
-> **Última atualização:** 08/12/2026 (Etapa 2)
+> **Última atualização:** 09/12/2026 (Etapa 3A)
 
-## Status Atual: Etapa 2 (APIs Esportivas Gratuitas + Cache) entregue ✅ — próximo: Etapa 3 (Motor de Probabilidades)
+## Status Atual: Etapa 3A (Perfil do Apostador + Aderência no Radar) entregue ✅ — próximo: Etapa 3B (probabilidade "seu histórico vs. média externa" no Raio-X)
 
 ### Roadmap (reorganizado em 08/12/2026, detalhes em `docs/PRD.md` seção 4)
 | Etapa | Escopo | Status |
 | --- | --- | --- |
 | **1** | Site redondo para teste e uso real: `/dashboard` e `/dashboard/analytics`, criar/editar/liquidar/excluir apostas e seleções, gestão de banca (`R$` e `u`), loading/erro/estado vazio | ✅ Entregue em 08/12/2026 (validar no uso diário) |
 | **2** | APIs esportivas gratuitas (API-Football + BALLDONTLIE) com cache no PostgreSQL, agenda no modal e Radar de Jogos | ✅ Entregue em 08/12/2026 |
-| **3** | Motor de probabilidades baseado no perfil e nos filtros do apostador (histórico + dados externos) | ⏳ Próxima |
+| **3** | Motor de probabilidades baseado no perfil e nos filtros do apostador (histórico + dados externos) | 🟡 3A entregue em 09/12/2026 (perfil + aderência no Radar); 3B próxima |
 | **4** | Automação WhatsApp & Telegram (`n8n` + IA): texto, print, áudio e comandos rápidos | ⏳ Final / escala |
+
+---
+
+## Etapa 3A — Perfil do Apostador + Aderência no Radar ✅ (09/12/2026)
+- **Schema:** enum `BetDirection` (`OVER`/`UNDER`/`BOTH`) e `UserBettingProfile` 1:1 com `User` (esportes, mercados, direção, odd mín./máx., ligas, times, `minSampleSize` default 3); `prisma generate` + `db push` no Supabase.
+- **Motor puro** `src/lib/analytics/profile-matcher.ts`: nota 0–100 (esporte 15, liga 15, times 20, mercados vs. médias e direção 30, histórico 20), selo `ALTA_ADERENCIA` (≥70) / `MODERADA` (≥45) / `FORA_DO_PERFIL`, até 4 sinais objetivos e sugestão de mercado; winrate real de `BetSelection` liquidadas (GREEN/½ GREEN acerto, RED/½ RED erro, VOID fora), recorte times do jogo → mercados favoritos → esporte, filtrado pela faixa de odd, com aviso abaixo de `minSampleSize`. Carga no servidor em `profile-data.ts`.
+- **APIs:** `GET/PUT /api/profile/betting` (sessão + Zod, nomes deduplicados por `normalizeEntityName`); `GET /api/sports/matches` devolve `insight` por jogo, `profile`, `totalMatches` e aceita `onlyHighMatch=true`.
+- **UI `/dashboard/radar`:** Tour colapsável em 3 passos (estado salvo no navegador), form compacto "Meu Perfil" (chips + ligas/times sugeridos da agenda), filtro "Só alta aderência", e nos cards selo + barra de aderência, acerto histórico, sinais e "Apostar neste jogo" abrindo o `NewBetDialog` com jogo, times e mercado/linha sugeridos. Modo DEMO segue sem chaves.
+- **Validação:** `tsc --noEmit`, `eslint` e `npm run build` ok; motor testado com a agenda DEMO e histórico simulado. Falta clicar o fluxo logado no navegador. Próximo (3B): probabilidade "no seu histórico vs. média externa" por mercado/linha no Raio-X.
 
 ---
 

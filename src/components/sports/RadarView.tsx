@@ -12,9 +12,18 @@ import {
   Loader2,
   RefreshCw,
   Search,
+  ShieldCheck,
+  Sparkles,
+  Ticket,
   Users,
 } from "lucide-react";
-import type { ListMatchesResult, MatchDetail } from "@/lib/sports-providers/service";
+import type { MatchDetail } from "@/lib/sports-providers/service";
+import type { MatchWithInsight, RadarResult } from "@/lib/analytics/profile-data";
+import { BADGE_LABELS, type AdherenceBadge } from "@/lib/analytics/profile-matcher";
+import type { BankrollView } from "@/lib/view-types";
+import { NewBetDialog } from "@/components/bets/NewBetDialog";
+import { BettingProfileForm } from "@/components/sports/BettingProfileForm";
+import { RadarTour } from "@/components/sports/RadarTour";
 import type { NormalizedPlayerStat, NormalizedTeamStats, Sport } from "@/lib/sports-providers/types";
 import {
   MATCH_STATUS_LABELS,
@@ -26,30 +35,60 @@ import {
   formatStat,
   shiftDay,
   todayBrazil,
-  type MatchSummary,
 } from "@/lib/sports-ui";
 import { normalizeEntityName } from "@/lib/normalize";
 import { cn } from "@/lib/utils";
 
 /**
- * Radar de Jogos (Etapa 2): agenda do dia de Futebol e NBA com médias dos times e
- * destaques de jogadores. Base para os filtros personalizados da Etapa 3.
+ * Radar de Jogos: agenda do dia de Futebol e NBA com médias dos times e destaques de
+ * jogadores (Etapa 2) + aderência ao perfil do apostador e ao histórico real (Etapa 3A).
  */
-export function RadarView({ result, sport }: { result: ListMatchesResult; sport: Sport | null }) {
+export function RadarView({
+  result,
+  sport,
+  onlyHighMatch,
+  bankroll,
+}: {
+  result: RadarResult;
+  sport: Sport | null;
+  onlyHighMatch: boolean;
+  bankroll: BankrollView;
+}) {
   const router = useRouter();
   const [search, setSearch] = useState("");
   const [refreshing, startRefresh] = useTransition();
+  const [profileOpen, setProfileOpen] = useState(!result.profileConfigured);
+  const [betFor, setBetFor] = useState<MatchWithInsight | null>(null);
   const date = result.date;
 
-  const href = (next: { date?: string; sport?: Sport | null }) => {
+  const href = (next: { date?: string; sport?: Sport | null; high?: boolean }) => {
     const params = new URLSearchParams();
     const d = next.date ?? date;
     const s = next.sport === undefined ? sport : next.sport;
+    const h = next.high === undefined ? onlyHighMatch : next.high;
     if (d !== todayBrazil()) params.set("date", d);
     if (s) params.set("sport", s);
+    if (h) params.set("onlyHighMatch", "true");
     const qs = params.toString();
     return `/dashboard/radar${qs ? `?${qs}` : ""}`;
   };
+
+  // Sugestões do formulário de perfil: ligas e times da agenda carregada.
+  const leagueOptions = useMemo(
+    () => [...new Set(result.matches.map((m) => m.leagueName))].sort(),
+    [result.matches]
+  );
+  const teamOptions = useMemo(
+    () => [...new Set(result.matches.flatMap((m) => [m.homeTeam, m.awayTeam]))].sort(),
+    [result.matches]
+  );
+
+  function openProfile() {
+    setProfileOpen(true);
+    requestAnimationFrame(() =>
+      document.getElementById("meu-perfil")?.scrollIntoView({ behavior: "smooth", block: "start" })
+    );
+  }
 
   const filtered = useMemo(() => {
     const term = normalizeEntityName(search);
@@ -63,7 +102,7 @@ export function RadarView({ result, sport }: { result: ListMatchesResult; sport:
   }, [result.matches, search]);
 
   const grouped = useMemo(() => {
-    const map = new Map<string, MatchSummary[]>();
+    const map = new Map<string, MatchWithInsight[]>();
     for (const m of filtered) {
       const key = `${SPORT_LABELS[m.sport]} · ${m.leagueName}`;
       map.set(key, [...(map.get(key) ?? []), m]);
@@ -96,7 +135,7 @@ export function RadarView({ result, sport }: { result: ListMatchesResult; sport:
             Agenda · <span className="capitalize">{formatDayLabel(date)}</span>
           </h1>
           <p className="mt-1 text-sm text-zinc-400">
-            Futebol e NBA com médias dos times e destaques de jogadores. Em breve: filtros do seu perfil (Etapa 3).
+            Futebol e NBA com médias, destaques e a aderência de cada jogo ao seu perfil e ao seu histórico real.
           </p>
         </div>
         <button
@@ -109,6 +148,22 @@ export function RadarView({ result, sport }: { result: ListMatchesResult; sport:
           Atualizar
         </button>
       </div>
+
+      <RadarTour
+        profileConfigured={result.profileConfigured}
+        onlyHighMatch={onlyHighMatch}
+        highMatchHref={href({ high: !onlyHighMatch })}
+        onOpenProfile={openProfile}
+      />
+
+      <BettingProfileForm
+        key={result.profile.updatedAt ?? "novo"}
+        profile={result.profile}
+        open={profileOpen}
+        onToggle={() => setProfileOpen((v) => !v)}
+        leagueOptions={leagueOptions}
+        teamOptions={teamOptions}
+      />
 
       {/* Filtros */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -146,6 +201,24 @@ export function RadarView({ result, sport }: { result: ListMatchesResult; sport:
               </Link>
             ))}
           </div>
+          <Link
+            href={href({ high: !onlyHighMatch })}
+            aria-pressed={onlyHighMatch}
+            className={cn(
+              "inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition-colors",
+              onlyHighMatch
+                ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-400"
+                : "border-zinc-800 bg-zinc-900/80 text-zinc-400 hover:text-zinc-200"
+            )}
+          >
+            <Sparkles className="h-3.5 w-3.5" />
+            Só alta aderência
+            {onlyHighMatch && (
+              <span className="text-zinc-500 tabular-nums">
+                ({result.matches.length}/{result.totalMatches})
+              </span>
+            )}
+          </Link>
         </div>
         <div className="relative sm:w-64">
           <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-600" />
@@ -197,8 +270,17 @@ export function RadarView({ result, sport }: { result: ListMatchesResult; sport:
         <div className="rounded-2xl border border-dashed border-zinc-800 bg-zinc-900/40 p-10 text-center">
           <p className="text-sm font-semibold text-zinc-200">Nenhum jogo encontrado</p>
           <p className="mt-1 text-xs text-zinc-500">
-            {search ? "Ajuste a busca ou troque o dia." : "Sem jogos nas ligas acompanhadas neste dia. Troque o dia acima."}
+            {search
+              ? "Ajuste a busca ou troque o dia."
+              : onlyHighMatch
+                ? `Nenhum dos ${result.totalMatches} jogos do dia tem alta aderência ao seu perfil. Ajuste o perfil ou mostre todos.`
+                : "Sem jogos nas ligas acompanhadas neste dia. Troque o dia acima."}
           </p>
+          {onlyHighMatch && !search && (
+            <Link href={href({ high: false })} className="mt-3 inline-block text-xs font-semibold text-emerald-400">
+              Mostrar todos os jogos
+            </Link>
+          )}
         </div>
       ) : (
         grouped.map(([group, matches]) => (
@@ -206,17 +288,33 @@ export function RadarView({ result, sport }: { result: ListMatchesResult; sport:
             <h2 className="text-xs font-semibold uppercase tracking-widest text-zinc-500">{group}</h2>
             <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
               {matches.map((m) => (
-                <MatchCard key={m.id} match={m} />
+                <MatchCard key={m.id} match={m} onBet={() => setBetFor(m)} canBet={Boolean(bankroll.id)} />
               ))}
             </div>
           </section>
         ))
       )}
+
+      <p className="flex items-center gap-1.5 text-[11px] text-zinc-600">
+        <ShieldCheck className="h-3.5 w-3.5" />
+        Aderência e sinais são apoio analítico com base em médias e no seu histórico. Não são garantia de resultado.
+        Aposte com responsabilidade (+18).
+      </p>
+
+      {betFor && (
+        <NewBetDialog
+          key={betFor.id}
+          open
+          onClose={() => setBetFor(null)}
+          bankroll={bankroll}
+          prefill={{ match: betFor, suggestion: betFor.insight.suggestion }}
+        />
+      )}
     </div>
   );
 }
 
-function MatchCard({ match }: { match: MatchSummary }) {
+function MatchCard({ match, onBet, canBet }: { match: MatchWithInsight; onBet: () => void; canBet: boolean }) {
   const [detail, setDetail] = useState<MatchDetail | null>(null);
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -297,6 +395,8 @@ function MatchCard({ match }: { match: MatchSummary }) {
         <TeamName name={match.awayTeam} form={stats?.away?.form ?? null} align="right" />
       </div>
 
+      <InsightPanel match={match} />
+
       {visibleRows.length > 0 ? (
         <table className="mt-4 w-full text-xs">
           <thead>
@@ -351,17 +451,31 @@ function MatchCard({ match }: { match: MatchSummary }) {
         </div>
       )}
 
-      <button
-        type="button"
-        onClick={togglePlayers}
-        className="mt-3 inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-400 hover:text-emerald-300 cursor-pointer"
-      >
-        <Users className="h-3.5 w-3.5" />
-        {open ? "Ocultar jogadores" : "Ver jogadores"}
-        {match.playerCount !== null && !open && (
-          <span className="text-zinc-500 tabular-nums">({match.playerCount})</span>
+      <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+        <button
+          type="button"
+          onClick={togglePlayers}
+          className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-400 hover:text-emerald-300 cursor-pointer"
+        >
+          <Users className="h-3.5 w-3.5" />
+          {open ? "Ocultar jogadores" : "Ver jogadores"}
+          {match.playerCount !== null && !open && (
+            <span className="text-zinc-500 tabular-nums">({match.playerCount})</span>
+          )}
+        </button>
+        {match.status !== "FINISHED" && (
+          <button
+            type="button"
+            onClick={onBet}
+            disabled={!canBet}
+            title={canBet ? undefined : "Banca não encontrada"}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-zinc-950 transition-colors hover:bg-emerald-400 disabled:opacity-50 cursor-pointer"
+          >
+            <Ticket className="h-3.5 w-3.5" />
+            Apostar neste jogo
+          </button>
         )}
-      </button>
+      </div>
 
       {open && (
         <div className="mt-2 rounded-xl border border-zinc-800 bg-zinc-950/40 p-2">
@@ -418,6 +532,80 @@ function MatchCard({ match }: { match: MatchSummary }) {
         </div>
       )}
     </article>
+  );
+}
+
+const BADGE_STYLES: Record<AdherenceBadge, string> = {
+  ALTA_ADERENCIA: "border-emerald-500/40 bg-emerald-500/10 text-emerald-400",
+  MODERADA: "border-amber-500/40 bg-amber-500/10 text-amber-400",
+  FORA_DO_PERFIL: "border-zinc-700 bg-zinc-800 text-zinc-400",
+};
+
+const SIGNAL_DOT = {
+  positive: "bg-emerald-400",
+  neutral: "bg-zinc-500",
+  caution: "bg-amber-400",
+} as const;
+
+function InsightPanel({ match }: { match: MatchWithInsight }) {
+  const { insight } = match;
+  const h = insight.history;
+  return (
+    <div className="mt-3 rounded-xl border border-zinc-800 bg-zinc-950/40 p-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span
+          className={cn(
+            "inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] font-semibold",
+            BADGE_STYLES[insight.badge]
+          )}
+        >
+          <Sparkles className="h-3 w-3" />
+          {BADGE_LABELS[insight.badge]}
+          <span className="tabular-nums opacity-80">{insight.adherenceScore}/100</span>
+        </span>
+        <span
+          className="text-[11px] text-zinc-400"
+          title={h.warning ?? `Recorte: ${h.scopeLabel}. VOID fora da taxa (${h.voids}).`}
+        >
+          Seu histórico:{" "}
+          {h.winrate === null ? (
+            <span className="text-zinc-500">sem dados</span>
+          ) : (
+            <span
+              className={cn(
+                "font-semibold tabular-nums",
+                !h.sampleOk ? "text-amber-400" : h.winrate >= 50 ? "text-emerald-400" : "text-red-400"
+              )}
+            >
+              {formatStat(h.winrate)}% <span className="font-normal text-zinc-500">({h.hits}/{h.total})</span>
+            </span>
+          )}
+        </span>
+      </div>
+      <div className="mt-1.5 h-1 overflow-hidden rounded-full bg-zinc-800">
+        <div
+          className={cn(
+            "h-full rounded-full",
+            insight.badge === "ALTA_ADERENCIA"
+              ? "bg-emerald-500"
+              : insight.badge === "MODERADA"
+                ? "bg-amber-500"
+                : "bg-zinc-600"
+          )}
+          style={{ width: `${insight.adherenceScore}%` }}
+        />
+      </div>
+      {insight.signals.length > 0 && (
+        <ul className="mt-2 space-y-1">
+          {insight.signals.map((s) => (
+            <li key={s.text} className="flex items-start gap-2 text-[11px] leading-snug text-zinc-400">
+              <span className={cn("mt-1 h-1.5 w-1.5 shrink-0 rounded-full", SIGNAL_DOT[s.tone])} />
+              <span className="tabular-nums">{s.text}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
   );
 }
 
