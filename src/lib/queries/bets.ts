@@ -1,15 +1,47 @@
-import type { Prisma } from "@prisma/client";
+import type { Bankroll, Prisma } from "@prisma/client";
+import { cookies } from "next/headers";
 import prisma from "@/lib/prisma";
-import type { BankrollView, BetView, SelectionView } from "@/lib/view-types";
+import {
+  ALL_BANKROLLS,
+  BANKROLL_COOKIE,
+  type BankrollView,
+  type BetView,
+  type SelectionView,
+} from "@/lib/view-types";
 
 const toNumber = (value: Prisma.Decimal | null | undefined): number | null =>
   value === null || value === undefined ? null : Number(value);
 
 const betInclude = {
   selections: { orderBy: { id: "asc" } },
+  bankroll: { select: { unitValue: true } },
 } satisfies Prisma.BetInclude;
 
 type BetWithSelections = Prisma.BetGetPayload<{ include: typeof betInclude }>;
+
+export function toBankrollView(bankroll: Bankroll): BankrollView {
+  return {
+    id: bankroll.id,
+    name: bankroll.name,
+    type: bankroll.type,
+    tipsterName: bankroll.tipsterName,
+    subscriptionCost: Number(bankroll.subscriptionCost),
+    initialBalance: Number(bankroll.initialBalance),
+    unitValue: Number(bankroll.unitValue),
+    currency: bankroll.currency,
+    isDefault: bankroll.isDefault,
+    createdAt: bankroll.createdAt.toISOString(),
+  };
+}
+
+/** Bancas do usuário: a padrão primeiro, depois por ordem de criação. */
+export async function listBankrolls(userId: string): Promise<BankrollView[]> {
+  const bankrolls = await prisma.bankroll.findMany({
+    where: { userId },
+    orderBy: [{ isDefault: "desc" }, { createdAt: "asc" }],
+  });
+  return bankrolls.map(toBankrollView);
+}
 
 /**
  * Banca padrão do usuário (criada no cadastro pelo hook do Better Auth).
@@ -21,15 +53,57 @@ export async function getDefaultBankroll(
     where: { userId },
     orderBy: [{ isDefault: "desc" }, { createdAt: "asc" }],
   });
-  if (!bankroll) return null;
+  return bankroll ? toBankrollView(bankroll) : null;
+}
 
+/**
+ * "Todas as Bancas" como uma banca só: soma os saldos iniciais e usa a
+ * unidade da banca padrão para converter R$ em u.
+ */
+export function combineBankrolls(bankrolls: BankrollView[]): BankrollView {
+  const main = bankrolls[0];
   return {
-    id: bankroll.id,
-    name: bankroll.name,
-    initialBalance: Number(bankroll.initialBalance),
-    unitValue: Number(bankroll.unitValue),
-    currency: bankroll.currency,
+    id: ALL_BANKROLLS,
+    name: "Todas as Bancas",
+    type: "PERSONAL",
+    tipsterName: null,
+    subscriptionCost: bankrolls.reduce((acc, b) => acc + b.subscriptionCost, 0),
+    initialBalance: bankrolls.reduce((acc, b) => acc + b.initialBalance, 0),
+    unitValue: main?.unitValue ?? 50,
+    currency: main?.currency ?? "BRL",
+    isDefault: false,
+    createdAt: main?.createdAt ?? new Date().toISOString(),
   };
+}
+
+export interface BankrollScope {
+  bankrolls: BankrollView[];
+  /** Banca selecionada, ou a combinação de todas quando `isAll`. */
+  active: BankrollView | null;
+  isAll: boolean;
+  /** Banca usada como padrão no modal de Nova Aposta. */
+  defaultForNewBet: BankrollView | null;
+}
+
+/**
+ * Resolve a banca ativa do seletor: `?banca=` na URL vence o cookie;
+ * id desconhecido cai na banca padrão.
+ */
+export async function resolveBankrollScope(
+  userId: string,
+  requested?: string | string[]
+): Promise<BankrollScope> {
+  const bankrolls = await listBankrolls(userId);
+  const fromUrl = typeof requested === "string" ? requested : undefined;
+  const fromCookie = (await cookies()).get(BANKROLL_COOKIE)?.value;
+  const wanted = fromUrl ?? fromCookie;
+  const main = bankrolls[0] ?? null;
+
+  if (wanted === ALL_BANKROLLS && bankrolls.length > 1) {
+    return { bankrolls, active: combineBankrolls(bankrolls), isAll: true, defaultForNewBet: main };
+  }
+  const active = bankrolls.find((b) => b.id === wanted) ?? main;
+  return { bankrolls, active, isAll: false, defaultForNewBet: active };
 }
 
 /**
@@ -54,7 +128,8 @@ function buildTicketReason(
   return `Caiu por outra perna (${list})`;
 }
 
-function toBetView(bet: BetWithSelections, unitValue: number): BetView {
+function toBetView(bet: BetWithSelections): BetView {
+  const unitValue = Number(bet.bankroll.unitValue);
   const stake = Number(bet.stake);
   const createdAt = bet.createdAt.toISOString();
 
@@ -83,6 +158,7 @@ function toBetView(bet: BetWithSelections, unitValue: number): BetView {
 
   return {
     id: bet.id,
+    bankrollId: bet.bankrollId,
     type: bet.type,
     stake,
     units:
@@ -103,20 +179,22 @@ function toBetView(bet: BetWithSelections, unitValue: number): BetView {
 
 /**
  * Bilhetes do usuário com todas as seleções, do mais recente ao mais antigo.
- * Se bankrollId for informado, restringe àquela banca.
+ * Se bankrollId for informado (e não for "all"), restringe àquela banca.
  */
 export async function getUserBets(
   userId: string,
-  options: { bankrollId?: string; unitValue?: number } = {}
+  options: { bankrollId?: string } = {}
 ): Promise<BetView[]> {
+  const bankrollId =
+    options.bankrollId && options.bankrollId !== ALL_BANKROLLS ? options.bankrollId : undefined;
   const bets = await prisma.bet.findMany({
     where: {
       userId,
-      ...(options.bankrollId ? { bankrollId: options.bankrollId } : {}),
+      ...(bankrollId ? { bankrollId } : {}),
     },
     include: betInclude,
     orderBy: { createdAt: "desc" },
   });
 
-  return bets.map((bet) => toBetView(bet, options.unitValue ?? 0));
+  return bets.map(toBetView);
 }

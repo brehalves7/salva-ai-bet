@@ -29,9 +29,10 @@ import {
 import { NewBetDialog } from "@/components/bets/NewBetDialog";
 import { SettleBetDialog } from "@/components/bets/SettleBetDialog";
 import { BankrollDialog } from "@/components/bets/BankrollDialog";
+import { BankrollSwitcher } from "@/components/bets/BankrollSwitcher";
 import { STATUS_LABELS } from "@/lib/bet-ui";
 import { computeBankrollMetrics } from "@/lib/metrics";
-import type { BankrollView, BetView, SelectionView } from "@/lib/view-types";
+import { ALL_BANKROLLS, type BankrollView, type BetView, type SelectionView } from "@/lib/view-types";
 import {
   cn,
   formatBRL,
@@ -261,13 +262,34 @@ function BetActions({
   );
 }
 
+const MISSING_BANKROLL: BankrollView = {
+  id: "",
+  name: "Banca Principal",
+  type: "PERSONAL",
+  tipsterName: null,
+  subscriptionCost: 0,
+  initialBalance: 0,
+  unitValue: 50,
+  currency: "BRL",
+  isDefault: true,
+  createdAt: new Date(0).toISOString(),
+};
+
 export function DashboardOverview({
-  bankroll,
+  bankrolls,
+  bankroll: activeBankroll,
+  isAll,
   bets,
 }: {
-  bankroll: BankrollView;
+  bankrolls: BankrollView[];
+  /** Banca ativa (ou todas combinadas quando `isAll`); null se o usuário não tem banca. */
+  bankroll: BankrollView | null;
+  isAll: boolean;
   bets: BetView[];
 }) {
+  const bankroll = activeBankroll ?? MISSING_BANKROLL;
+  const canConfigure = Boolean(bankroll.id) && !isAll;
+  const bankrollOf = (bet: BetView) => bankrolls.find((b) => b.id === bet.bankrollId) ?? bankroll;
   const [selectedType, setSelectedType] = useState<BetType | "ALL">("ALL");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("ALL");
   const [newBetOpen, setNewBetOpen] = useState(false);
@@ -314,9 +336,23 @@ export function DashboardOverview({
             {bankroll.name}
           </h1>
           <p className="mt-1 text-sm text-zinc-400">
-            Acompanhamento em Reais (R$) e Unidades (u). 1u ={" "}
-            <span className="tabular-nums">{formatBRL(unitValue)}</span>.
+            {isAll ? (
+              <>
+                Somando {bankrolls.length} bancas. Totais em u usam a unidade da banca padrão (1u ={" "}
+                <span className="tabular-nums">{formatBRL(unitValue)}</span>); cada bilhete usa a da própria banca.
+              </>
+            ) : (
+              <>
+                Acompanhamento em Reais (R$) e Unidades (u). 1u ={" "}
+                <span className="tabular-nums">{formatBRL(unitValue)}</span>.
+              </>
+            )}
           </p>
+          {bankrolls.length > 0 && (
+            <div className="mt-3">
+              <BankrollSwitcher bankrolls={bankrolls} activeId={isAll ? ALL_BANKROLLS : bankroll.id} />
+            </div>
+          )}
         </div>
 
         <div className="grid grid-cols-2 gap-2 sm:flex">
@@ -332,7 +368,8 @@ export function DashboardOverview({
           <button
             type="button"
             onClick={() => setBankrollOpen(true)}
-            disabled={!bankroll.id}
+            disabled={!canConfigure}
+            title={isAll ? "Escolha uma banca no seletor para configurar" : undefined}
             className="inline-flex items-center justify-center gap-2 rounded-xl border border-zinc-800 bg-zinc-900 px-4 py-2.5 text-sm font-semibold text-zinc-200 transition-colors hover:bg-zinc-800 disabled:opacity-50 cursor-pointer"
           >
             <Settings2 className="h-4 w-4" />
@@ -365,8 +402,8 @@ export function DashboardOverview({
             <button
               type="button"
               onClick={() => setBankrollOpen(true)}
-              disabled={!bankroll.id}
-              title="Configurar saldo inicial e unidade"
+              disabled={!canConfigure}
+              title={isAll ? "Escolha uma banca no seletor para configurar" : "Configurar saldo inicial e unidade"}
               className="rounded-xl bg-emerald-500/15 p-2 text-emerald-400 transition-colors hover:bg-emerald-500/25 cursor-pointer"
             >
               <Wallet className="h-4 w-4" />
@@ -537,7 +574,7 @@ export function DashboardOverview({
               <button
                 type="button"
                 onClick={() => setBankrollOpen(true)}
-                disabled={!bankroll.id}
+                disabled={!canConfigure}
                 className="inline-flex items-center justify-center gap-2 rounded-xl border border-zinc-800 px-4 py-2.5 text-sm font-medium text-zinc-300 transition-colors hover:bg-zinc-800 disabled:opacity-50 cursor-pointer"
               >
                 <Settings2 className="h-4 w-4" />
@@ -593,7 +630,7 @@ export function DashboardOverview({
                       </div>
                       <div className="text-right">
                         <p className="text-[10px] uppercase tracking-wider text-zinc-500">Resultado</p>
-                        <ResultCell bet={bet} unitValue={unitValue} />
+                        <ResultCell bet={bet} unitValue={bankrollOf(bet).unitValue} />
                       </div>
                     </div>
 
@@ -662,6 +699,7 @@ export function DashboardOverview({
                             </p>
                             <p className="mt-0.5 text-[10px] text-zinc-500">
                               {bet.bookmaker ?? "Casa não informada"} • {formatBetDate(bet.createdAt)}
+                              {isAll && <> • {bankrollOf(bet).name}</>}
                             </p>
                           </td>
 
@@ -685,7 +723,7 @@ export function DashboardOverview({
                           </td>
 
                           <td className="px-4 py-4 text-right tabular-nums">
-                            <ResultCell bet={bet} unitValue={unitValue} />
+                            <ResultCell bet={bet} unitValue={bankrollOf(bet).unitValue} />
                           </td>
 
                           <td className="px-4 py-4 text-center">
@@ -717,13 +755,21 @@ export function DashboardOverview({
         )}
       </section>
 
-      <NewBetDialog open={newBetOpen} onClose={() => setNewBetOpen(false)} bankroll={bankroll} />
+      {newBetOpen && (
+        <NewBetDialog
+          open
+          onClose={() => setNewBetOpen(false)}
+          bankrolls={bankrolls}
+          defaultBankrollId={isAll ? bankrolls[0]?.id : bankroll.id}
+        />
+      )}
       {editingBet && (
         <NewBetDialog
           key={`edit-${editingBet.id}`}
           open
           bet={editingBet}
-          bankroll={bankroll}
+          bankrolls={bankrolls}
+          defaultBankrollId={editingBet.bankrollId}
           onClose={() => setEditingId(null)}
         />
       )}
@@ -731,15 +777,16 @@ export function DashboardOverview({
         <SettleBetDialog
           key={settlingBet.id}
           bet={settlingBet}
-          bankroll={bankroll}
+          bankroll={bankrollOf(settlingBet)}
           onClose={() => setSettlingId(null)}
         />
       )}
-      {bankrollOpen && (
+      {bankrollOpen && canConfigure && (
         <BankrollDialog
           open
           bankroll={bankroll}
           settledProfit={metrics.totalProfit}
+          otherBankrolls={bankrolls.filter((b) => b.id !== bankroll.id)}
           onClose={() => setBankrollOpen(false)}
         />
       )}

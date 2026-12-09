@@ -1,10 +1,9 @@
 import { RadarView } from "@/components/sports/RadarView";
 import { withInsights } from "@/lib/analytics/profile-data";
-import { getDefaultBankroll } from "@/lib/queries/bets";
+import { resolveBankrollScope } from "@/lib/queries/bets";
 import { requireUser } from "@/lib/session";
 import { isSport, listMatches } from "@/lib/sports-providers/service";
 import { todayInBrazil } from "@/lib/sports-providers/types";
-import type { BankrollView } from "@/lib/view-types";
 
 const MAX_DAYS_AWAY = 7;
 
@@ -23,20 +22,20 @@ export default async function RadarPage({ searchParams }: PageProps<"/dashboard/
   const sport = isSport(sportParam) ? sportParam : null;
   const onlyHighMatch = params.onlyHighMatch === "true";
 
-  const [result, bankroll] = await Promise.all([
+  const [result, scope] = await Promise.all([
     listMatches({ date, sports: sport ? [sport] : undefined }).then((r) =>
       withInsights(user.id, r, { onlyHighMatch })
     ),
-    getDefaultBankroll(user.id),
+    resolveBankrollScope(user.id),
   ]);
 
-  const bankrollView: BankrollView = bankroll ?? {
-    id: "",
-    name: "Banca Principal",
-    initialBalance: 0,
-    unitValue: 50,
-    currency: "BRL",
-  };
-
-  return <RadarView result={result} sport={sport} onlyHighMatch={onlyHighMatch} bankroll={bankrollView} />;
+  return (
+    <RadarView
+      result={result}
+      sport={sport}
+      onlyHighMatch={onlyHighMatch}
+      bankrolls={scope.bankrolls}
+      defaultBankrollId={scope.defaultForNewBet?.id}
+    />
+  );
 }

@@ -1,25 +1,20 @@
 import { DashboardOverview } from "@/components/dashboard/DashboardOverview";
-import { getDefaultBankroll, getUserBets } from "@/lib/queries/bets";
+import { getUserBets, resolveBankrollScope } from "@/lib/queries/bets";
 import { requireUser } from "@/lib/session";
-import type { BankrollView } from "@/lib/view-types";
 
-export default async function DashboardOverviewPage() {
+export default async function DashboardOverviewPage({ searchParams }: PageProps<"/dashboard">) {
   const user = await requireUser();
+  const { banca } = await searchParams;
+  const scope = await resolveBankrollScope(user.id, banca);
 
-  const bankroll: BankrollView = (await getDefaultBankroll(user.id)) ?? {
-    id: "",
-    name: "Banca Principal",
-    initialBalance: 0,
-    unitValue: 50,
-    currency: "BRL",
-  };
+  const bets = scope.active ? await getUserBets(user.id, { bankrollId: scope.active.id }) : [];
 
-  const bets = bankroll.id
-    ? await getUserBets(user.id, {
-        bankrollId: bankroll.id,
-        unitValue: bankroll.unitValue,
-      })
-    : [];
-
-  return <DashboardOverview bankroll={bankroll} bets={bets} />;
+  return (
+    <DashboardOverview
+      bankrolls={scope.bankrolls}
+      bankroll={scope.active}
+      isAll={scope.isAll}
+      bets={bets}
+    />
+  );
 }

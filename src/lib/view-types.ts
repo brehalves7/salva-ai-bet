@@ -1,4 +1,5 @@
 import type {
+  BankrollType,
   BetSource,
   BetStatus,
   BetType,
@@ -15,10 +16,21 @@ import type {
 export interface BankrollView {
   id: string;
   name: string;
+  type: BankrollType;
+  tipsterName: string | null;
+  /** Custo mensal do VIP do tipster em R$ (0 = grátis). */
+  subscriptionCost: number;
   initialBalance: number;
   unitValue: number;
   currency: string;
+  isDefault: boolean;
+  createdAt: string;
 }
+
+/** Valor do seletor que significa "Todas as Bancas" (no lugar do id de uma banca). */
+export const ALL_BANKROLLS = "all";
+/** Cookie com a banca ativa escolhida no seletor (id ou ALL_BANKROLLS). */
+export const BANKROLL_COOKIE = "sab_bankroll";
 
 export interface SelectionView {
   id: string;
@@ -45,6 +57,7 @@ export interface SelectionView {
 
 export interface BetView {
   id: string;
+  bankrollId: string;
   type: BetType;
   stake: number;
   units: number;

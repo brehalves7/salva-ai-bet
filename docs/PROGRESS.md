@@ -1,16 +1,25 @@
 # PROGRESS.md — Histórico de Entregas e Roadmap
 
-> **Última atualização:** 09/12/2026 (Etapa 3A)
+> **Última atualização:** 09/12/2026 (Etapa 3B)
 
-## Status Atual: Etapa 3A (Perfil do Apostador + Aderência no Radar) entregue ✅ — próximo: Etapa 3B (probabilidade "seu histórico vs. média externa" no Raio-X)
+## Status Atual: Etapa 3B (Múltiplas Bancas + Auditoria de Tipsters) entregue ✅ — próximo: Etapa 3C (probabilidade "seu histórico vs. média externa" no Raio-X)
 
 ### Roadmap (reorganizado em 08/12/2026, detalhes em `docs/PRD.md` seção 4)
 | Etapa | Escopo | Status |
 | --- | --- | --- |
 | **1** | Site redondo para teste e uso real: `/dashboard` e `/dashboard/analytics`, criar/editar/liquidar/excluir apostas e seleções, gestão de banca (`R$` e `u`), loading/erro/estado vazio | ✅ Entregue em 08/12/2026 (validar no uso diário) |
 | **2** | APIs esportivas gratuitas (API-Football + BALLDONTLIE) com cache no PostgreSQL, agenda no modal e Radar de Jogos | ✅ Entregue em 08/12/2026 |
-| **3** | Motor de probabilidades baseado no perfil e nos filtros do apostador (histórico + dados externos) | 🟡 3A entregue em 09/12/2026 (perfil + aderência no Radar); 3B próxima |
+| **3** | Motor de probabilidades baseado no perfil e nos filtros do apostador (histórico + dados externos) | 🟡 3A e 3B entregues em 09/12/2026 (perfil + aderência no Radar; múltiplas bancas + Auditoria de Tipsters); 3C próxima |
 | **4** | Automação WhatsApp & Telegram (`n8n` + IA): texto, print, áudio e comandos rápidos | ⏳ Final / escala |
+
+---
+
+## Etapa 3B — Múltiplas Bancas & Auditoria de Tipsters ✅ (09/12/2026)
+- **Schema:** `Bankroll` existente ganhou enum `BankrollType` (`PERSONAL`/`TIPSTER`), `tipsterName` e `subscriptionCost` (Decimal, default 0); `Bet.bankrollId` segue obrigatório porque todas as apostas já estavam na banca padrão. `db push` sem perda de dados.
+- **APIs:** `GET/POST /api/bankrolls` e `PATCH/DELETE /api/bankrolls/[id]` com sessão + Zod (`src/lib/bankrolls.ts`); troca de padrão, limite de 20 bancas, bloqueio de excluir a última e, ao excluir, bilhetes movidos (unidades recalculadas) ou apagados. `GET /api/bets?bankrollId=<id|all>`.
+- **Painel e Raio-X:** `BankrollSwitcher` no topo (cookie `sab_bankroll`, `?banca=` na URL vence) com "Todas as Bancas"; criação/edição/exclusão no `BankrollDialog`; Nova Aposta (painel e Radar) escolhe em qual banca salvar e permite mover o bilhete na edição.
+- **Auditoria `/dashboard/tipsters`:** bancas lado a lado com bilhetes, winrate, ROI, lucro em R$ e u, maior sequência de RED, custo do VIP (mensal × meses desde a criação) e lucro líquido, com veredito (menos de 10 bilhetes liquidados = "Poucos dados").
+- **Validação:** `tsc --noEmit`, `eslint` e `npm run build` ok; CRUD, filtros, exclusão e telas testados no `next dev` com usuário de teste no Supabase (apagado depois). Próximo (3C): probabilidade "no seu histórico vs. média externa" por mercado/linha no Raio-X.
 
 ---
 

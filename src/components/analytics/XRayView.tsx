@@ -5,7 +5,8 @@ import type { MarketCategory } from "@prisma/client";
 import Link from "next/link";
 import { Plus, Radar } from "lucide-react";
 import { selectionOutcome, ticketOutcome } from "@/lib/metrics";
-import type { BetView, SelectionView } from "@/lib/view-types";
+import type { BankrollView, BetView, SelectionView } from "@/lib/view-types";
+import { BankrollSwitcher } from "@/components/bets/BankrollSwitcher";
 import { normalizeEntityName } from "@/lib/normalize";
 import {
   XRayFilterBar,
@@ -26,7 +27,16 @@ const DEFAULT_FILTERS: XRayFilters = {
   lineRange: "ALL",
 };
 
-export function XRayView({ bets }: { bets: BetView[] }) {
+export function XRayView({
+  bets,
+  bankrolls = [],
+  activeBankrollId = "",
+}: {
+  bets: BetView[];
+  bankrolls?: BankrollView[];
+  /** Id da banca ativa ou ALL_BANKROLLS. */
+  activeBankrollId?: string;
+}) {
   const [filters, setFilters] = useState<XRayFilters>(DEFAULT_FILTERS);
   // Referência de tempo fixada na montagem (render precisa ser puro).
   const [now] = useState(() => Date.now());
@@ -187,6 +197,11 @@ export function XRayView({ bets }: { bets: BetView[] }) {
           Compare sua taxa real de acerto no campo contra o resultado financeiro
           dos bilhetes e descubra seus mercados mais lucrativos.
         </p>
+        {bankrolls.length > 0 && (
+          <div className="mt-3">
+            <BankrollSwitcher bankrolls={bankrolls} activeId={activeBankrollId} />
+          </div>
+        )}
       </div>
 
       {bets.length === 0 ? (

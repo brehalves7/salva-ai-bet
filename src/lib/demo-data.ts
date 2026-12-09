@@ -39,6 +39,7 @@ export const DEMO_BANKROLL = {
 export const DEMO_BETS: DemoBet[] = [
   {
     id: "bet-01",
+    bankrollId: "bankroll-principal",
     type: "SIMPLES",
     stake: 100,
     units: 2.0,
@@ -76,6 +77,7 @@ export const DEMO_BETS: DemoBet[] = [
   },
   {
     id: "bet-02",
+    bankrollId: "bankroll-principal",
     type: "DUPLA",
     stake: 50,
     units: 1.0,
@@ -133,6 +135,7 @@ export const DEMO_BETS: DemoBet[] = [
   },
   {
     id: "bet-03",
+    bankrollId: "bankroll-principal",
     type: "CRIAR_APOSTA",
     stake: 75,
     units: 1.5,
@@ -210,6 +213,7 @@ export const DEMO_BETS: DemoBet[] = [
   },
   {
     id: "bet-04",
+    bankrollId: "bankroll-principal",
     type: "TRIPLA",
     stake: 50,
     units: 1.0,
@@ -287,6 +291,7 @@ export const DEMO_BETS: DemoBet[] = [
   },
   {
     id: "bet-05",
+    bankrollId: "bankroll-principal",
     type: "MULTIPLA",
     stake: 40,
     units: 0.8,
@@ -384,6 +389,7 @@ export const DEMO_BETS: DemoBet[] = [
   },
   {
     id: "bet-06",
+    bankrollId: "bankroll-principal",
     type: "SIMPLES",
     stake: 100,
     units: 2.0,
@@ -421,6 +427,7 @@ export const DEMO_BETS: DemoBet[] = [
   },
   {
     id: "bet-07",
+    bankrollId: "bankroll-principal",
     type: "DUPLA",
     stake: 60,
     units: 1.2,
@@ -478,6 +485,7 @@ export const DEMO_BETS: DemoBet[] = [
   },
   {
     id: "bet-08",
+    bankrollId: "bankroll-principal",
     type: "DUPLA",
     stake: 50,
     units: 1.0,
@@ -535,6 +543,7 @@ export const DEMO_BETS: DemoBet[] = [
   },
   {
     id: "bet-09",
+    bankrollId: "bankroll-principal",
     type: "SIMPLES",
     stake: 80,
     units: 1.6,
@@ -572,6 +581,7 @@ export const DEMO_BETS: DemoBet[] = [
   },
   {
     id: "bet-10",
+    bankrollId: "bankroll-principal",
     type: "SIMPLES",
     stake: 50,
     units: 1.0,

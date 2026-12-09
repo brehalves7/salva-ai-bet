@@ -17,6 +17,7 @@ import {
 import type { BankrollView, BetView, SelectionView } from "@/lib/view-types";
 import { MatchPicker } from "@/components/sports/MatchPicker";
 import { SELECTION_SPORT, fetchMatchDetail, type MatchSummary } from "@/lib/sports-ui";
+import { bankrollLabel } from "@/lib/bankroll-ui";
 import {
   calculateUnits,
   classifyBetType,
@@ -156,19 +157,31 @@ function autoMarket(sel: SelectionDraft): string {
 export function NewBetDialog({
   open,
   onClose,
-  bankroll,
+  bankrolls,
+  defaultBankrollId,
   bet,
   prefill,
 }: {
   open: boolean;
   onClose: () => void;
-  bankroll: BankrollView;
+  /** Bancas do usuário; o bilhete é salvo na escolhida no topo do formulário. */
+  bankrolls: BankrollView[];
+  /** Banca pré-selecionada (a ativa no painel, ou a do bilhete na edição). */
+  defaultBankrollId?: string;
   bet?: BetView;
   /** Só na criação: jogo e mercado sugeridos pelo Radar. */
   prefill?: BetPrefill;
 }) {
   const router = useRouter();
   const isEdit = Boolean(bet);
+  const [bankrollId, setBankrollId] = useState(
+    () =>
+      (bankrolls.some((b) => b.id === (bet?.bankrollId ?? defaultBankrollId))
+        ? bet?.bankrollId ?? defaultBankrollId
+        : bankrolls[0]?.id) ?? ""
+  );
+  const bankroll: BankrollView | undefined = bankrolls.find((b) => b.id === bankrollId);
+  const unitValue = bankroll?.unitValue ?? 0;
   const [selections, setSelections] = useState<SelectionDraft[]>(() =>
     bet && bet.selections.length > 0
       ? bet.selections.map(selectionFromView)
@@ -273,9 +286,9 @@ export function NewBetDialog({
       totalOdd,
       potentialReturn,
       profit: potentialReturn !== null && stakeValue !== null ? potentialReturn - stakeValue : null,
-      units: stakeValue !== null ? calculateUnits(stakeValue, bankroll.unitValue) : null,
+      units: stakeValue !== null && unitValue > 0 ? calculateUnits(stakeValue, unitValue) : null,
     };
-  }, [selections, stake, totalOddInput, isBuilder, bankroll.unitValue]);
+  }, [selections, stake, totalOddInput, isBuilder, unitValue]);
 
   function reset() {
     setSelections([emptySelection()]);
@@ -311,7 +324,7 @@ export function NewBetDialog({
   }
 
   function validate(): string | null {
-    if (!bankroll.id) return "Banca não encontrada. Recarregue a página.";
+    if (!bankroll) return "Escolha em qual banca salvar o bilhete.";
     if (summary.stake === null || summary.stake <= 0) return "Informe o valor apostado (R$).";
     if (isBuilder && !builderMatch.trim()) return "Informe o jogo do Criar Aposta.";
 
@@ -360,6 +373,7 @@ export function NewBetDialog({
 
     const payload = isEdit
       ? {
+          bankrollId,
           stake: summary.stake,
           // Na edição a odd total é sempre enviada (a API manteria a antiga se omitida).
           totalOdd: summary.totalOdd,
@@ -368,7 +382,7 @@ export function NewBetDialog({
           selections: selectionsPayload,
         }
       : {
-          bankrollId: bankroll.id,
+          bankrollId,
           stake: summary.stake,
           totalOdd: parseDecimal(totalOddInput) ?? undefined,
           bookmaker: bookmaker.trim() || undefined,
@@ -394,7 +408,7 @@ export function NewBetDialog({
       toast.success(
         isEdit
           ? "Aposta atualizada. Banca, unidades e Raio-X recalculados."
-          : `${BET_TYPE_LABELS[summary.type]} registrada na ${bankroll.name}.`
+          : `${BET_TYPE_LABELS[summary.type]} registrada em ${bankroll?.name ?? "sua banca"}.`
       );
       if (!isEdit) reset();
       onClose();
@@ -447,7 +461,7 @@ export function NewBetDialog({
               <dd className="font-semibold text-amber-400 tabular-nums">
                 {summary.units !== null ? formatUnits(summary.units) : "—"}
                 <span className="ml-1 text-[11px] font-normal text-zinc-500">
-                  (1u = {formatBRL(bankroll.unitValue)})
+                  (1u = {formatBRL(unitValue)})
                 </span>
               </dd>
             </div>
@@ -475,6 +489,32 @@ export function NewBetDialog({
       }
     >
       <form id="new-bet-form" onSubmit={submit} className="space-y-5" noValidate>
+        {/* Banca do bilhete */}
+        <div>
+          <label className={labelClass} htmlFor="bet-bankroll">
+            Salvar na banca
+          </label>
+          <select
+            id="bet-bankroll"
+            className={cn(inputClass, "cursor-pointer")}
+            value={bankrollId}
+            onChange={(e) => setBankrollId(e.target.value)}
+            disabled={bankrolls.length === 0}
+          >
+            {bankrolls.length === 0 && <option value="">Nenhuma banca encontrada</option>}
+            {bankrolls.map((b) => (
+              <option key={b.id} value={b.id}>
+                {bankrollLabel(b)} · 1u = {formatBRL(b.unitValue)}
+              </option>
+            ))}
+          </select>
+          {isEdit && bet && bankrollId !== bet.bankrollId && (
+            <p className="mt-1 text-[11px] text-amber-400">
+              O bilhete sai da banca atual e as unidades são recalculadas pela unidade da nova banca.
+            </p>
+          )}
+        </div>
+
         {/* Criar Aposta */}
         <label
           className={cn(

@@ -20,6 +20,7 @@ import {
 } from "@/lib/bets";
 import { normalizeEntityName } from "@/lib/normalize";
 import { calculateUnits, classifyBetType } from "@/lib/utils";
+import { ALL_BANKROLLS } from "@/lib/view-types";
 
 const BET_TYPES: readonly BetType[] = ["SIMPLES", "DUPLA", "TRIPLA", "MULTIPLA", "CRIAR_APOSTA"];
 const BET_SOURCES: readonly BetSource[] = ["WEB", "WHATSAPP", "TELEGRAM"];
@@ -36,7 +37,7 @@ function parseDate(value: string | null, endOfDay = false): Date | undefined {
 
 /**
  * GET /api/bets — lista os bilhetes do usuário logado.
- * Filtros (query): status, type, source, bankrollId, marketCategory,
+ * Filtros (query): status, type, source, bankrollId (id ou "all"), marketCategory,
  * team, player, from, to (YYYY-MM-DD ou ISO), page, pageSize (máx. 100).
  */
 export async function GET(req: NextRequest) {
@@ -62,8 +63,9 @@ export async function GET(req: NextRequest) {
       if (!BET_SOURCES.includes(source as BetSource)) throw new BetValidationError("source inválido.");
       where.source = source as BetSource;
     }
+    // "all" (ou ausente) = Todas as Bancas.
     const bankrollId = q.get("bankrollId");
-    if (bankrollId) where.bankrollId = bankrollId;
+    if (bankrollId && bankrollId !== ALL_BANKROLLS) where.bankrollId = bankrollId;
 
     const from = parseDate(q.get("from"));
     const to = parseDate(q.get("to"), true);

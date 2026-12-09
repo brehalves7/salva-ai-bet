@@ -1,15 +1,20 @@
 import { XRayView } from "@/components/analytics/XRayView";
-import { getDefaultBankroll, getUserBets } from "@/lib/queries/bets";
+import { getUserBets, resolveBankrollScope } from "@/lib/queries/bets";
 import { requireUser } from "@/lib/session";
+import { ALL_BANKROLLS } from "@/lib/view-types";
 
-export default async function AnalyticsXRayPage() {
+export default async function AnalyticsXRayPage({ searchParams }: PageProps<"/dashboard/analytics">) {
   const user = await requireUser();
-  const bankroll = await getDefaultBankroll(user.id);
+  const { banca } = await searchParams;
+  // Mesma banca ativa do painel (seletor no topo); "Todas as Bancas" junta tudo.
+  const scope = await resolveBankrollScope(user.id, banca);
+  const bets = scope.active ? await getUserBets(user.id, { bankrollId: scope.active.id }) : [];
 
-  // Raio-X considera todas as bancas do usuário.
-  const bets = await getUserBets(user.id, {
-    unitValue: bankroll?.unitValue ?? 0,
-  });
-
-  return <XRayView bets={bets} />;
+  return (
+    <XRayView
+      bets={bets}
+      bankrolls={scope.bankrolls}
+      activeBankrollId={scope.isAll ? ALL_BANKROLLS : scope.active?.id ?? ""}
+    />
+  );
 }

@@ -7,6 +7,7 @@ import {
   CalendarDays,
   LayoutDashboard,
   Radar,
+  Scale,
   Users,
   TrendingUp,
   Copy,
@@ -55,6 +56,12 @@ const navItems = [
     label: "Radar de Jogos",
     description: "Futebol e NBA do dia",
     icon: CalendarDays,
+  },
+  {
+    href: "/dashboard/tipsters",
+    label: "Auditoria de Tipsters",
+    description: "Vale assinar o VIP?",
+    icon: Scale,
   },
   {
     href: "/admin/crm",

@@ -171,15 +171,25 @@ model CrmLog {
 
 // ─── Gestão de Banca & Raio-X Granular ────────────────────────────────────────
 
+/// PERSONAL = banca própria; TIPSTER = banca que segue as tips de um tipster (grátis ou VIP).
+enum BankrollType {
+  PERSONAL
+  TIPSTER
+}
+
 model Bankroll {
-  id             String   @id @default(cuid())
-  userId         String
-  name           String   @default("Banca Principal")
-  initialBalance Decimal  @db.Decimal(12, 2)
-  unitValue      Decimal  @default(50.00) @db.Decimal(10, 2)
-  currency       String   @default("BRL")
-  isDefault      Boolean  @default(true)
-  createdAt      DateTime @default(now())
+  id               String       @id @default(cuid())
+  userId           String
+  name             String       @default("Banca Principal")
+  type             BankrollType @default(PERSONAL)
+  tipsterName      String?
+  /// Custo mensal do VIP do tipster (0 = grátis). Descontado no lucro líquido da Auditoria.
+  subscriptionCost Decimal      @default(0) @db.Decimal(10, 2)
+  initialBalance   Decimal      @db.Decimal(12, 2)
+  unitValue        Decimal      @default(50.00) @db.Decimal(10, 2)
+  currency         String       @default("BRL")
+  isDefault        Boolean      @default(true)
+  createdAt        DateTime     @default(now())
 
   user User  @relation(fields: [userId], references: [id], onDelete: Cascade)
   bets Bet[]

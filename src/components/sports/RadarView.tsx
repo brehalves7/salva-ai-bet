@@ -47,12 +47,14 @@ export function RadarView({
   result,
   sport,
   onlyHighMatch,
-  bankroll,
+  bankrolls,
+  defaultBankrollId,
 }: {
   result: RadarResult;
   sport: Sport | null;
   onlyHighMatch: boolean;
-  bankroll: BankrollView;
+  bankrolls: BankrollView[];
+  defaultBankrollId?: string;
 }) {
   const router = useRouter();
   const [search, setSearch] = useState("");
@@ -288,7 +290,7 @@ export function RadarView({
             <h2 className="text-xs font-semibold uppercase tracking-widest text-zinc-500">{group}</h2>
             <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
               {matches.map((m) => (
-                <MatchCard key={m.id} match={m} onBet={() => setBetFor(m)} canBet={Boolean(bankroll.id)} />
+                <MatchCard key={m.id} match={m} onBet={() => setBetFor(m)} canBet={bankrolls.length > 0} />
               ))}
             </div>
           </section>
@@ -306,7 +308,8 @@ export function RadarView({
           key={betFor.id}
           open
           onClose={() => setBetFor(null)}
-          bankroll={bankroll}
+          bankrolls={bankrolls}
+          defaultBankrollId={defaultBankrollId}
           prefill={{ match: betFor, suggestion: betFor.insight.suggestion }}
         />
       )}
