@@ -1,6 +1,6 @@
 # PRD — Salva Aí Bet (SaaS de Gestão de Banca & Raio-X Estatístico)
 
-> **Última revisão:** 08/12/2026 — Etapa 2 (APIs esportivas gratuitas + cache) concluída; próximo passo é a Etapa 3 (ver seção 4).
+> **Última revisão:** 09/12/2026 — Etapa 4 (webhook WhatsApp/Telegram via n8n) entregue no servidor; contrato em `docs/N8N_WORKFLOW.md`.
 
 ## 1. Visão Geral do Produto
 
@@ -26,7 +26,7 @@ Além da gestão financeira tradicional, o Salva Aí Bet oferece o **Raio-X & Pr
 ### 2.2 Registro Sem Fricção (WhatsApp, Telegram & Painel Web)
 - **Canais (`BetSource`):** `WHATSAPP`, `TELEGRAM`, `WEB`.
 - **Tipos de Mídia (`MediaType`):** `TEXT`, `IMAGE` (print de bilhete), `AUDIO`, `MANUAL`.
-- **Orquestração:** Fluxos no **n8n** recebem mensagens/áudios/imagens, extraem dados estruturados via IA e disparam para `POST /api/webhooks/n8n/bet-ingest` autenticado por `x-webhook-secret`.
+- **Orquestração:** Fluxos no **n8n** recebem mensagens/áudios/imagens, extraem dados estruturados via IA e disparam para `POST /api/webhooks/n8n/bet-ingest` autenticado por `X-N8N-SECRET` (legado `x-webhook-secret`). Contrato, filtros e respostas em `docs/N8N_WORKFLOW.md`.
 - **Vinculação:** Via `whatsappPhone`, `telegramId` ou `linkCode` (`SAB-XXXX`), exibido no painel lateral com indicador de status do bot.
 - **Idempotência:** Garantida por `externalMessageId` único em `Bet` (retorna `200 OK` com `{ duplicate: true }` caso já tenha sido processado).
 
@@ -97,7 +97,7 @@ A ordem abaixo prioriza ter o **site web redondo para uso diário com dados reai
 - Filtros pessoais: mais/menos escanteios, gols, cartões, linhas e mercados preferidos.
 - Probabilidades contextualizadas ao perfil (ex.: "Over 8.5 escanteios do Flamengo em casa: 71% no seu histórico vs. 64% na média externa").
 
-### Etapa 4 (Final / Escala) — Automação WhatsApp & Telegram (`n8n` + IA)
-- Ingestão por texto, print e áudio via `POST /api/webhooks/n8n/bet-ingest` (já existente e idempotente).
-- Filtros avançados e comandos rápidos pelo chat (ex.: saldo, pendentes, liquidar).
+### Etapa 4 (Final / Escala) — Automação WhatsApp & Telegram (`n8n` + IA) ✅ webhook (09/12/2026)
+- Ingestão por texto, print e áudio via `POST /api/webhooks/n8n/bet-ingest` (idempotente), com bilhete direcionado à banca do tipster citado.
+- Filtros avançados e comandos rápidos pelo chat (resumo, saldo, pendentes, ROI de tipster). Liquidar pelo chat fica para depois.
 - Vinculação por telefone, Telegram ID ou código `SAB-XXXX`.

@@ -1,8 +1,8 @@
 # PROGRESS.md — Histórico de Entregas e Roadmap
 
-> **Última atualização:** 09/12/2026 (Etapa 3C)
+> **Última atualização:** 09/12/2026 (Etapa 4)
 
-## Status Atual: Etapa 3C (Painel Super Admin `/admin`) entregue ✅ — próximo: Etapa 3D (probabilidade "seu histórico vs. média externa" no Raio-X)
+## Status Atual: Etapa 4 (WhatsApp & Telegram via n8n) entregue no servidor ✅ — próximo: montar o fluxo no n8n (`docs/N8N_WORKFLOW.md`) e a Etapa 3D
 
 ### Roadmap (reorganizado em 08/12/2026, detalhes em `docs/PRD.md` seção 4)
 | Etapa | Escopo | Status |
@@ -10,7 +10,16 @@
 | **1** | Site redondo para teste e uso real: `/dashboard` e `/dashboard/analytics`, criar/editar/liquidar/excluir apostas e seleções, gestão de banca (`R$` e `u`), loading/erro/estado vazio | ✅ Entregue em 08/12/2026 (validar no uso diário) |
 | **2** | APIs esportivas gratuitas (API-Football + BALLDONTLIE) com cache no PostgreSQL, agenda no modal e Radar de Jogos | ✅ Entregue em 08/12/2026 |
 | **3** | Motor de probabilidades baseado no perfil e nos filtros do apostador (histórico + dados externos) | 🟡 3A, 3B e 3C entregues em 09/12/2026 (perfil + aderência no Radar; múltiplas bancas + Auditoria de Tipsters; Painel Super Admin); 3D próxima |
-| **4** | Automação WhatsApp & Telegram (`n8n` + IA): texto, print, áudio e comandos rápidos | ⏳ Final / escala |
+| **4** | Automação WhatsApp & Telegram (`n8n` + IA): texto, print, áudio e comandos rápidos | ✅ Webhook entregue em 09/12/2026 (fluxo n8n a montar) |
+
+---
+
+## Etapa 4 — WhatsApp & Telegram via n8n + IA ✅ (09/12/2026)
+- **Webhook** `POST /api/webhooks/n8n/bet-ingest` reescrito (`src/lib/n8n/`): header `X-N8N-SECRET` (legado `x-webhook-secret`, comparação em tempo constante), contrato Zod com `channel`/`sender`/`mediaType`/`text`/`bet`, formato antigo do PR #1 ainda aceito; toda resposta traz `action` + `reply` pronto para o chat.
+- **Usuário e plano:** WhatsApp por telefone (tolera +55, sem DDI, sem 9º dígito, `@s.whatsapp.net`), Telegram por `from.id`, vínculo por `vincular SAB-XXXX` (`CrmLog` `BOT_LINKED`); só ACTIVE/TRIAL no prazo usa o bot. Dedupe por `externalMessageId` (inclusive corrida P2002) e por conteúdo (mesma stake/odd/seleções em 30 min).
+- **Bilhete:** seleções normalizadas, odd total = produto das odds quando omitida, stake em R$ ou u, `confidence < 0,6` / sem stake / sem odd viram 422 com pergunta; tipster citado (dica da IA → encaminhado de → texto) leva à `Bankroll` TIPSTER certa, desconhecido cai na padrão com aviso.
+- **Comandos:** `resumo hoje|ontem|semana|mes|geral`, `saldo`, `pendentes`, `roi tipster X`, `roi`, `tipsters`, `ajuda` (mesmas regras de `computeBankrollMetrics`/`computeTipsterAudit`, fuso de Brasília). Contrato, filtros do n8n, prompt da IA e respostas em `docs/N8N_WORKFLOW.md`.
+- **Validação:** `tsc --noEmit`, `eslint` e `npm run build` ok; 30 cenários no `next dev` contra o Supabase com usuário de teste (apagado). Próximo: montar o fluxo no n8n com WhatsApp/Telegram reais, trocar "Bot em breve" da sidebar pelo status do vínculo e seguir para a 3D.
 
 ---
 

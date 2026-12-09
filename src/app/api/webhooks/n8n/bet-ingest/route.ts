@@ -1,279 +1,235 @@
+import { timingSafeEqual } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
-import {
-  BetSource,
-  MarketCategory,
-  MediaType,
-  Prisma,
-} from "@prisma/client";
 import prisma from "@/lib/prisma";
-import { normalizeNullableEntityName } from "@/lib/normalize";
-import { calculateUnits, classifyBetType } from "@/lib/utils";
+import { hasActivePlan } from "@/lib/api-session";
+import { BetValidationError } from "@/lib/bets";
+import { firstZodMessage } from "@/lib/bankrolls";
+import { helpReply, parseCommand, runCommand } from "@/lib/n8n/commands";
+import {
+  extractLinkCode,
+  findUserBySender,
+  linkSenderToCode,
+  normalizePhone,
+  normalizeTelegramId,
+  type BotUser,
+  type SenderInfo,
+} from "@/lib/n8n/identity";
+import { ingestBet } from "@/lib/n8n/ingest";
+import { ingestSchema, upgradeLegacyPayload } from "@/lib/n8n/payload";
+import { resolveBankroll } from "@/lib/n8n/tipster";
 
-interface IncomingSelection {
-  sport?: string;
-  league?: string | null;
-  matchName: string;
-  homeTeam?: string | null;
-  awayTeam?: string | null;
-  teamName?: string | null;
-  playerName?: string | null;
-  marketCategory?: MarketCategory;
-  market: string;
-  lineValue?: number | null;
-  odd?: number | null;
+/**
+ * POST /api/webhooks/n8n/bet-ingest — Etapa 4 (WhatsApp & Telegram via n8n + IA).
+ *
+ * Toda resposta (menos 401) traz `action` e `reply`: o n8n só repassa `reply`
+ * ao chat. Contrato, filtros e exemplos em docs/N8N_WORKFLOW.md.
+ */
+
+type Action =
+  | "BET_CREATED"
+  | "DUPLICATE"
+  | "POSSIBLE_DUPLICATE"
+  | "NEEDS_INFO"
+  | "COMMAND"
+  | "HELP"
+  | "LINKED"
+  | "UNKNOWN_USER"
+  | "PLAN_INACTIVE"
+  | "INVALID";
+
+function respond(action: Action, reply: string, status: number, extra?: Record<string, unknown>) {
+  return NextResponse.json({ ok: status < 400, action, reply, ...extra }, { status });
 }
 
-interface BetIngestPayload {
-  externalMessageId?: string;
-  identifier: string;
-  stake: number;
-  totalOdd: number;
-  bookmaker?: string | null;
-  source?: BetSource;
-  mediaType?: MediaType;
-  receiptUrl?: string | null;
-  isBetBuilder?: boolean;
-  selections: IncomingSelection[];
+function secretMatches(received: string | null, expected: string | undefined): boolean {
+  if (!expected || !received) return false;
+  const a = Buffer.from(received);
+  const b = Buffer.from(expected);
+  return a.length === b.length && timingSafeEqual(a, b);
 }
 
-const VALID_MARKET_CATEGORIES = new Set<MarketCategory>([
-  "RESULTADO",
-  "GOLS",
-  "ESCANTEIOS",
-  "CARTOES",
-  "JOGADORES",
-  "HANDICAP",
-  "OUTROS",
-]);
-
-const VALID_SOURCES = new Set<BetSource>(["WEB", "WHATSAPP", "TELEGRAM"]);
-const VALID_MEDIA_TYPES = new Set<MediaType>([
-  "MANUAL",
-  "TEXT",
-  "IMAGE",
-  "AUDIO",
-]);
+function panelUrl(): string {
+  const base = process.env.NEXT_PUBLIC_APP_URL?.replace(/\/$/, "");
+  return base ? `${base}/dashboard` : "o painel";
+}
 
 export async function POST(req: NextRequest) {
-  try {
-    const webhookSecret = req.headers.get("x-webhook-secret");
-    const expectedSecret = process.env.N8N_WEBHOOK_SECRET;
+  // `X-N8N-SECRET` é o header oficial; `x-webhook-secret` segue aceito para fluxos antigos.
+  const received = req.headers.get("x-n8n-secret") ?? req.headers.get("x-webhook-secret");
+  if (!secretMatches(received, process.env.N8N_WEBHOOK_SECRET)) {
+    return NextResponse.json({ ok: false, error: "Não autorizado: segredo do webhook inválido." }, { status: 401 });
+  }
 
-    if (!expectedSecret || webhookSecret !== expectedSecret) {
-      return NextResponse.json(
-        { error: "Não autorizado: segredo do webhook inválido." },
-        { status: 401 }
-      );
+  let raw: unknown;
+  try {
+    raw = await req.json();
+  } catch {
+    return respond("INVALID", "Não consegui ler a mensagem.", 400, { error: "JSON inválido." });
+  }
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return respond("INVALID", "Não consegui ler a mensagem.", 400, { error: "Corpo deve ser um objeto JSON." });
+  }
+
+  const { payload, legacyIdentifier } = upgradeLegacyPayload(raw as Record<string, unknown>);
+  const parsed = ingestSchema.safeParse(payload);
+  if (!parsed.success) {
+    const issue = parsed.error.issues[0];
+    return respond("INVALID", "Não consegui ler a mensagem. Tente de novo.", 400, {
+      error: `${issue?.path.join(".") || "payload"}: ${firstZodMessage(parsed.error)}`,
+    });
+  }
+  const body = parsed.data;
+
+  try {
+    // ── Idempotência: a mesma mensagem nunca vira dois bilhetes ──
+    const existing = await prisma.bet.findUnique({
+      where: { externalMessageId: body.externalMessageId },
+      select: { id: true, status: true, type: true },
+    });
+    if (existing) {
+      return respond("DUPLICATE", "Esse bilhete já foi registrado. ✅", 200, { duplicate: true, bet: existing });
     }
 
-    const body = (await req.json()) as Partial<BetIngestPayload>;
-
-    if (body.externalMessageId) {
-      const existingBet = await prisma.bet.findUnique({
-        where: { externalMessageId: String(body.externalMessageId) },
-        select: { id: true, status: true, type: true },
+    const sender: SenderInfo = {
+      channel: body.channel,
+      phone: body.channel === "WHATSAPP" ? normalizePhone(body.sender.phone) : null,
+      telegramId: body.channel === "TELEGRAM" ? normalizeTelegramId(body.sender.telegramId) : null,
+      legacyLinkCode: legacyIdentifier && /^SAB-/i.test(legacyIdentifier) ? legacyIdentifier : null,
+    };
+    if (!sender.phone && !sender.telegramId && !sender.legacyLinkCode) {
+      return respond("INVALID", "Não consegui identificar o remetente.", 400, {
+        error: body.channel === "TELEGRAM" ? "sender.telegramId ausente ou inválido." : "sender.phone ausente ou inválido.",
       });
+    }
 
-      if (existingBet) {
-        return NextResponse.json(
-          {
-            ok: true,
-            duplicate: true,
-            bet: existingBet,
-          },
-          { status: 200 }
+    const text = body.text?.trim() || null;
+    const command = body.intent === "BET" ? null : parseCommand(text);
+    const linkCode = command?.name === "LINK" ? command.code : extractLinkCode(text);
+
+    const user: BotUser | null = await findUserBySender(sender);
+
+    // ── Vínculo por código SAB-XXXX (primeiro contato ou troca de conta) ──
+    if (linkCode && (command?.name === "LINK" || !user)) {
+      const linked = await linkSenderToCode(sender, linkCode);
+      if (!linked.ok) {
+        return respond(
+          "UNKNOWN_USER",
+          `Não encontrei o código ${linkCode}. Confira no ${panelUrl()} (menu lateral) e mande *vincular SAB-XXXX*.`,
+          404
         );
       }
-    }
-
-    const identifier = body.identifier?.trim();
-    const stake = Number(body.stake);
-    const totalOdd = Number(body.totalOdd);
-    const selections = Array.isArray(body.selections) ? body.selections : [];
-
-    if (
-      !identifier ||
-      !Number.isFinite(stake) ||
-      stake <= 0 ||
-      !Number.isFinite(totalOdd) ||
-      totalOdd < 1 ||
-      selections.length === 0
-    ) {
-      return NextResponse.json(
-        {
-          error:
-            "Payload inválido. Informe identifier, stake > 0, totalOdd >= 1 e ao menos 1 seleção.",
-        },
-        { status: 400 }
+      const where = body.channel === "TELEGRAM" ? "este Telegram" : "este WhatsApp";
+      return respond(
+        "LINKED",
+        `✅ Pronto, ${linked.user.name.split(" ")[0]}! ${where} está ligado à sua conta Salva Aí Bet.\n\n${helpReply()}`,
+        200,
+        { userId: linked.user.id }
       );
     }
-
-    const user = await prisma.user.findFirst({
-      where: {
-        OR: [
-          { whatsappPhone: identifier },
-          { telegramId: identifier },
-          { linkCode: identifier.toUpperCase() },
-        ],
-      },
-      include: {
-        bankrolls: {
-          orderBy: [{ isDefault: "desc" }, { createdAt: "asc" }],
-          take: 1,
-        },
-      },
-    });
+    if (command?.name === "LINK" && !linkCode) {
+      return respond("HELP", "Mande o comando com o seu código, ex.: *vincular SAB-AB12*. Ele fica no menu lateral do painel.", 200);
+    }
 
     if (!user) {
-      return NextResponse.json(
-        { error: "Usuário não encontrado para o identificador informado." },
-        { status: 404 }
+      return respond(
+        "UNKNOWN_USER",
+        `Olá! Ainda não conheço este número. Copie o código *SAB-XXXX* no menu lateral do ${panelUrl()} e mande aqui: *vincular SAB-XXXX*.`,
+        404
       );
     }
 
-    const hasValidStatus =
-      user.planStatus === "ACTIVE" || user.planStatus === "TRIAL";
-    const isTrialExpired =
-      user.planStatus === "TRIAL" &&
-      user.trialEndsAt !== null &&
-      user.trialEndsAt.getTime() < Date.now();
+    if (command?.name === "HELP") return respond("HELP", helpReply(), 200, { userId: user.id });
 
-    if (!hasValidStatus || isTrialExpired) {
-      return NextResponse.json(
-        {
-          error:
-            "Assinatura inativa ou período de teste expirado. Regularize seu plano no painel.",
-          planStatus: user.planStatus,
-        },
-        { status: 403 }
+    // ── Assinatura: só ACTIVE ou TRIAL no prazo usam o bot ──
+    if (!hasActivePlan(user)) {
+      return respond(
+        "PLAN_INACTIVE",
+        `Seu ${user.planStatus === "TRIAL" ? "período de teste acabou" : "plano está inativo"}. Regularize em ${panelUrl()} para continuar registrando pelo chat.`,
+        403,
+        { planStatus: user.planStatus, userId: user.id }
       );
     }
 
-    const betType = classifyBetType(selections.length, Boolean(body.isBetBuilder));
-    const source: BetSource =
-      body.source && VALID_SOURCES.has(body.source) ? body.source : "WHATSAPP";
-    const mediaType: MediaType =
-      body.mediaType && VALID_MEDIA_TYPES.has(body.mediaType)
-        ? body.mediaType
-        : "TEXT";
-    const potentialReturn = Number((stake * totalOdd).toFixed(2));
-    const now = new Date();
-
-    const createdBet = await prisma.$transaction(async (tx) => {
-      let bankroll = user.bankrolls[0];
-      if (!bankroll) {
-        bankroll = await tx.bankroll.create({
-          data: {
-            userId: user.id,
-            name: "Banca Principal",
-            initialBalance: new Prisma.Decimal(1000),
-            unitValue: new Prisma.Decimal(50),
-            currency: "BRL",
-            isDefault: true,
-          },
-        });
-      }
-
-      const units = calculateUnits(stake, Number(bankroll.unitValue));
-
-      const bet = await tx.bet.create({
-        data: {
-          userId: user.id,
-          bankrollId: bankroll.id,
-          externalMessageId: body.externalMessageId
-            ? String(body.externalMessageId)
-            : null,
-          type: betType,
-          stake: new Prisma.Decimal(stake),
-          units: new Prisma.Decimal(units),
-          totalOdd: new Prisma.Decimal(totalOdd),
-          potentialReturn: new Prisma.Decimal(potentialReturn),
-          returnAmount: new Prisma.Decimal(0),
-          profit: new Prisma.Decimal(0),
-          status: "PENDING",
-          bookmaker: body.bookmaker?.trim() || null,
-          receiptUrl: body.receiptUrl?.trim() || null,
-          source,
-          mediaType,
-          selections: {
-            create: selections.map((sel) => {
-              const category: MarketCategory =
-                sel.marketCategory &&
-                VALID_MARKET_CATEGORIES.has(sel.marketCategory)
-                  ? sel.marketCategory
-                  : "OUTROS";
-
-              return {
-                sport: sel.sport?.trim() || "Futebol",
-                league: sel.league?.trim() || null,
-                matchName: sel.matchName?.trim() || "Evento não informado",
-                homeTeam: sel.homeTeam?.trim() || null,
-                awayTeam: sel.awayTeam?.trim() || null,
-                teamName: sel.teamName?.trim() || null,
-                normalizedTeamName: normalizeNullableEntityName(sel.teamName),
-                playerName: sel.playerName?.trim() || null,
-                normalizedPlayerName: normalizeNullableEntityName(
-                  sel.playerName
-                ),
-                marketCategory: category,
-                market: sel.market?.trim() || "Mercado não informado",
-                lineValue:
-                  sel.lineValue !== undefined &&
-                  sel.lineValue !== null &&
-                  Number.isFinite(Number(sel.lineValue))
-                    ? new Prisma.Decimal(Number(sel.lineValue))
-                    : null,
-                odd:
-                  sel.odd !== undefined &&
-                  sel.odd !== null &&
-                  Number.isFinite(Number(sel.odd))
-                    ? new Prisma.Decimal(Number(sel.odd))
-                    : null,
-                status: "PENDING",
-              };
-            }),
-          },
-        },
-        include: {
-          selections: true,
-        },
+    // ── Comandos rápidos de consulta ──
+    if (command && body.intent !== "BET") {
+      const reply = await runCommand(user.id, command);
+      await prisma.crmLog.create({
+        data: { userId: user.id, event: "BOT_COMMAND", metadata: { command: command.name, channel: body.channel } },
       });
+      return respond("COMMAND", reply, 200, { command: command.name, userId: user.id });
+    }
 
-      await tx.user.update({
-        where: { id: user.id },
-        data: { lastInteractionAt: now },
+    // ── Bilhete ──
+    if (!body.bet || body.intent === "OTHER" || body.intent === "COMMAND") {
+      return respond(
+        "HELP",
+        body.intent === "COMMAND"
+          ? `Não reconheci esse comando.\n\n${helpReply()}`
+          : `Não encontrei um bilhete nessa mensagem.\n\n${helpReply()}`,
+        200,
+        { userId: user.id }
+      );
+    }
+
+    const bankrolls = await prisma.bankroll.findMany({
+      where: { userId: user.id },
+      orderBy: [{ isDefault: "desc" }, { createdAt: "asc" }],
+    });
+    let bankrollMatch = resolveBankroll({
+      bankrolls,
+      hints: [body.bet.tipsterName, body.bet.bankrollName],
+      forwardedFrom: body.sender.forwardedFrom,
+      text,
+    });
+    if (!bankrollMatch) {
+      // Conta sem nenhuma banca (só se o usuário excluiu tudo pelo banco): recria a padrão.
+      const created = await prisma.bankroll.create({
+        data: { userId: user.id, name: "Banca Principal", initialBalance: 1000, unitValue: 50, isDefault: true },
       });
+      bankrollMatch = { bankroll: created, matchedBy: "DEFAULT", unknownTipster: null };
+    }
 
-      await tx.crmLog.create({
-        data: {
-          userId: user.id,
-          event: "BET_INGESTED_N8N",
-          metadata: {
-            betId: bet.id,
-            source,
-            mediaType,
-            type: betType,
-            selectionsCount: selections.length,
-          },
-        },
-      });
-
-      return bet;
+    const outcome = await ingestBet({
+      userId: user.id,
+      externalMessageId: body.externalMessageId,
+      channel: body.channel,
+      mediaType: body.mediaType,
+      bet: body.bet,
+      bankrollMatch,
     });
 
-    return NextResponse.json(
-      {
-        ok: true,
-        duplicate: false,
-        bet: createdBet,
-      },
-      { status: 201 }
-    );
+    const bankroll = {
+      id: bankrollMatch.bankroll.id,
+      name: bankrollMatch.bankroll.name,
+      type: bankrollMatch.bankroll.type,
+      tipsterName: bankrollMatch.bankroll.tipsterName,
+      matchedBy: bankrollMatch.matchedBy,
+    };
+
+    switch (outcome.action) {
+      case "BET_CREATED":
+        return respond(outcome.action, outcome.reply, outcome.status, {
+          duplicate: false,
+          bet: outcome.bet,
+          bankroll,
+          userId: user.id,
+        });
+      case "NEEDS_INFO":
+        return respond(outcome.action, outcome.reply, outcome.status, { missing: outcome.missing, userId: user.id });
+      default:
+        return respond(outcome.action, outcome.reply, outcome.status, {
+          duplicate: true,
+          betId: outcome.betId,
+          userId: user.id,
+        });
+    }
   } catch (error) {
+    if (error instanceof BetValidationError) {
+      return respond("NEEDS_INFO", `${error.message} Confira e reenvie.`, 422, { error: error.message });
+    }
     console.error("[n8n/bet-ingest] Error:", error);
-    return NextResponse.json(
-      { error: "Erro interno ao ingerir aposta." },
-      { status: 500 }
-    );
+    return respond("INVALID", "Tive um problema para registrar agora. Tente de novo em instantes.", 500, {
+      error: "Erro interno ao ingerir aposta.",
+    });
   }
 }
