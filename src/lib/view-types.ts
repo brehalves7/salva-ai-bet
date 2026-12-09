@@ -5,7 +5,9 @@ import type {
   BetType,
   MarketCategory,
   MediaType,
+  Plan,
   PlanStatus,
+  Role,
 } from "@prisma/client";
 
 /**
@@ -86,4 +88,49 @@ export interface SubscriberView {
   betsLast30d: number;
   lastInteractionAt: string;
   trialEndsAt: string | null;
+}
+
+/** Linha da tabela de clientes do Super Admin (Etapa 3C). */
+export interface AdminUserView {
+  id: string;
+  name: string;
+  email: string;
+  linkCode: string | null;
+  role: Role;
+  plan: Plan;
+  planStatus: PlanStatus;
+  /** Valor por ciclo (mensal no PRO, anual no ANNUAL). */
+  planPrice: number | null;
+  /** Contribuição atual para o MRR (anual / 12). */
+  mrrAmount: number;
+  /** true quando o e-mail está em ADMIN_EMAIL (role não pode ser rebaixada). */
+  isEnvAdmin: boolean;
+  trialEndsAt: string | null;
+  lastInteractionAt: string | null;
+  createdAt: string;
+  betsTotal: number;
+}
+
+export interface AdminApiQuotaView {
+  provider: "API_FOOTBALL" | "BALLDONTLIE";
+  label: string;
+  keyConfigured: boolean;
+  usedToday: number;
+  limit: number;
+  window: "dia" | "minuto";
+  usedInWindow: number;
+  reserve: number;
+}
+
+export interface AdminOverviewView {
+  totalUsers: number;
+  activeSubscribers: number;
+  trialUsers: number;
+  inactiveUsers: number;
+  mrr: number;
+  /** Quanto do MRR vem de planos anuais (já divididos por 12). */
+  mrrFromAnnual: number;
+  totalBets: number;
+  apiQuota: AdminApiQuotaView[];
+  generatedAt: string;
 }

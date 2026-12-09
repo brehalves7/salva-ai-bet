@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { PlanStatus, Prisma } from "@prisma/client";
 import prisma from "@/lib/prisma";
+import { planFromName } from "@/lib/plans";
 
 interface BillingWebhookPayload {
   event: string;
@@ -21,6 +22,7 @@ const VALID_PLAN_STATUS = new Set<PlanStatus>([
   "ACTIVE",
   "PAST_DUE",
   "CANCELED",
+  "INACTIVE",
 ]);
 
 function resolvePlanStatus(
@@ -129,7 +131,12 @@ export async function POST(req: NextRequest) {
     const result = await prisma.$transaction(async (tx) => {
       const updatedUser = await tx.user.update({
         where: { id: user.id },
-        data: { planStatus: nextStatus },
+        // Espelha o plano comercial no User (base do MRR do Super Admin).
+        data: {
+          planStatus: nextStatus,
+          plan: planFromName(planName),
+          planPrice: planFromName(planName) === "FREE" ? null : amount,
+        },
         select: { id: true, email: true, planStatus: true },
       });
 

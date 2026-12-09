@@ -193,6 +193,54 @@ async function quotaInfo(sport: Sport): Promise<SportSourceInfo["quota"]> {
   return { used: bdlRecentCalls(), limit: bdlPerMinute(), window: "minuto" };
 }
 
+export interface SportsApiUsageToday {
+  provider: "API_FOOTBALL" | "BALLDONTLIE";
+  sport: Sport;
+  keyConfigured: boolean;
+  /** Chamadas reais feitas hoje (dia UTC), do contador `SportsApiUsage`. */
+  usedToday: number;
+  /** Teto gratuito: 100/dia (API-Football) ou 5/minuto (BALLDONTLIE). */
+  limit: number;
+  window: "dia" | "minuto";
+  /** Uso na janela do limite: igual a `usedToday` no futebol; últimos 60s na NBA (por processo). */
+  usedInWindow: number;
+  /** Reserva nunca usada pelo app (só API-Football). */
+  reserve: number;
+}
+
+/** Consumo atual da cota gratuita de cada provedor (painel Super Admin). */
+export async function getSportsApiUsageToday(): Promise<SportsApiUsageToday[]> {
+  const day = utcDay();
+  const rows = await prisma.sportsApiUsage.findMany({
+    where: { day, provider: { in: ["API_FOOTBALL", "BALLDONTLIE"] } },
+  });
+  const countOf = (provider: ProviderId) => rows.find((r) => r.provider === provider)?.count ?? 0;
+  const football = countOf("API_FOOTBALL");
+
+  return [
+    {
+      provider: "API_FOOTBALL",
+      sport: "FOOTBALL",
+      keyConfigured: apiKeyFor("FOOTBALL") !== null,
+      usedToday: football,
+      limit: footballDailyLimit(),
+      window: "dia",
+      usedInWindow: football,
+      reserve: footballReserve(),
+    },
+    {
+      provider: "BALLDONTLIE",
+      sport: "NBA",
+      keyConfigured: apiKeyFor("NBA") !== null,
+      usedToday: countOf("BALLDONTLIE"),
+      limit: bdlPerMinute(),
+      window: "minuto",
+      usedInWindow: bdlRecentCalls(),
+      reserve: 0,
+    },
+  ];
+}
+
 // ─── Conversões ───────────────────────────────────────────────────────────────
 
 function readStoredStats(value: Prisma.JsonValue | null): StoredStats {

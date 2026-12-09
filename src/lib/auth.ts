@@ -2,6 +2,7 @@ import { betterAuth } from "better-auth";
 import { prismaAdapter } from "better-auth/adapters/prisma";
 import prisma from "@/lib/prisma";
 import { generateLinkCode } from "@/lib/utils";
+import { isEnvAdminEmail } from "@/lib/admin";
 
 async function generateUniqueLinkCode(): Promise<string> {
   for (let attempt = 0; attempt < 8; attempt++) {
@@ -86,6 +87,8 @@ export const auth = betterAuth({
                 linkCode,
                 planStatus: "TRIAL",
                 trialEndsAt,
+                // E-mail listado em ADMIN_EMAIL já nasce Super Admin.
+                ...(isEnvAdminEmail(user.email) ? { role: "ADMIN" as const } : {}),
                 lastInteractionAt: now,
               },
             });

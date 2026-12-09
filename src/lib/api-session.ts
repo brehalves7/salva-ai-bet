@@ -1,11 +1,14 @@
 import { NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
+import type { PlanStatus } from "@prisma/client";
 import { auth } from "@/lib/auth";
+import { resolveRole } from "@/lib/admin";
 
 export type ApiUser = {
   id: string;
+  email: string;
   role: "USER" | "ADMIN";
-  planStatus: "TRIAL" | "ACTIVE" | "PAST_DUE" | "CANCELED";
+  planStatus: PlanStatus;
   trialEndsAt: Date | null;
 };
 
@@ -32,7 +35,7 @@ export async function requireApiUser(headers: Headers): Promise<SessionResult> {
 
   const user = await prisma.user.findUnique({
     where: { id: session.user.id },
-    select: { id: true, role: true, planStatus: true, trialEndsAt: true },
+    select: { id: true, email: true, role: true, planStatus: true, trialEndsAt: true },
   });
 
   if (!user) {
@@ -46,6 +49,26 @@ export async function requireApiUser(headers: Headers): Promise<SessionResult> {
   }
 
   return { ok: true, user };
+}
+
+/**
+ * Sessão válida + role ADMIN (com promoção via ADMIN_EMAIL). 401 sem sessão, 403 sem permissão.
+ */
+export async function requireApiAdmin(headers: Headers): Promise<SessionResult> {
+  const session = await requireApiUser(headers);
+  if (!session.ok) return session;
+
+  const role = await resolveRole(session.user);
+  if (role !== "ADMIN") {
+    return {
+      ok: false,
+      response: NextResponse.json(
+        { error: "Acesso restrito ao Super Admin." },
+        { status: 403 }
+      ),
+    };
+  }
+  return { ok: true, user: { ...session.user, role } };
 }
 
 /**

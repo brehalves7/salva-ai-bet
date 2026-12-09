@@ -1,6 +1,7 @@
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { auth } from "@/lib/auth";
+import { resolveRole } from "@/lib/admin";
 import { DashboardShell } from "@/components/dashboard/DashboardShell";
 
 export default async function AdminLayout({
@@ -8,16 +9,16 @@ export default async function AdminLayout({
 }: {
   children: React.ReactNode;
 }) {
-  // Toda rota em /admin exige sessão válida e role ADMIN.
+  // Toda rota em /admin exige sessão válida e role ADMIN (ou e-mail em ADMIN_EMAIL).
   const session = await auth.api.getSession({ headers: await headers() });
 
   if (!session) {
-    redirect("/login?next=/admin/crm");
+    redirect("/login?next=/admin");
   }
 
   const { user } = session;
 
-  if (user.role !== "ADMIN") {
+  if ((await resolveRole(user)) !== "ADMIN") {
     redirect("/dashboard");
   }
 

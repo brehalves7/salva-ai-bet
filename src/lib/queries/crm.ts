@@ -1,21 +1,13 @@
 import prisma from "@/lib/prisma";
+import { PLAN_LABELS, monthlyRevenue } from "@/lib/plans";
 import type { SubscriberView } from "@/lib/view-types";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 /**
- * Valor mensal de uma assinatura. Planos anuais são gravados com o valor do
- * período inteiro, então dividimos por 12 para compor o MRR.
- */
-function monthlyAmount(planName: string, amount: number): number {
-  return /anual|annual|yearly/i.test(planName)
-    ? Number((amount / 12).toFixed(2))
-    : amount;
-}
-
-/**
  * Todos os usuários com papel USER para o CRM Admin.
- * MRR conta só contas ACTIVE com assinatura ACTIVE mais recente.
+ * MRR pela regra única de `monthlyRevenue` (src/lib/plans.ts): só contas ACTIVE,
+ * plano anual dividido por 12 (mesma conta do painel Super Admin).
  */
 export async function getCrmSubscribers(): Promise<SubscriberView[]> {
   const since30d = new Date(Date.now() - 30 * DAY_MS);
@@ -31,6 +23,8 @@ export async function getCrmSubscribers(): Promise<SubscriberView[]> {
       whatsappPhone: true,
       telegramId: true,
       planStatus: true,
+      plan: true,
+      planPrice: true,
       trialEndsAt: true,
       lastInteractionAt: true,
       createdAt: true,
@@ -47,8 +41,6 @@ export async function getCrmSubscribers(): Promise<SubscriberView[]> {
 
   return users.map((user) => {
     const sub = user.subscriptions[0];
-    const isPaying =
-      user.planStatus === "ACTIVE" && sub?.status === "ACTIVE";
 
     return {
       id: user.id,
@@ -59,8 +51,17 @@ export async function getCrmSubscribers(): Promise<SubscriberView[]> {
       telegramId: user.telegramId,
       planStatus: user.planStatus,
       planName:
-        sub?.planName ?? (user.planStatus === "TRIAL" ? "Trial 7 Dias" : "—"),
-      mrrAmount: isPaying ? monthlyAmount(sub.planName, Number(sub.amount)) : 0,
+        user.plan !== "FREE"
+          ? PLAN_LABELS[user.plan]
+          : sub?.planName ?? (user.planStatus === "TRIAL" ? "Trial 7 Dias" : "—"),
+      mrrAmount: monthlyRevenue({
+        planStatus: user.planStatus,
+        plan: user.plan,
+        planPrice: user.planPrice,
+        subscription: sub
+          ? { planName: sub.planName, amount: Number(sub.amount), status: sub.status }
+          : null,
+      }),
       betsLast30d: user._count.bets,
       lastInteractionAt: (user.lastInteractionAt ?? user.createdAt).toISOString(),
       trialEndsAt: user.trialEndsAt?.toISOString() ?? null,

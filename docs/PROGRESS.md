@@ -1,16 +1,25 @@
 # PROGRESS.md — Histórico de Entregas e Roadmap
 
-> **Última atualização:** 09/12/2026 (Etapa 3B)
+> **Última atualização:** 09/12/2026 (Etapa 3C)
 
-## Status Atual: Etapa 3B (Múltiplas Bancas + Auditoria de Tipsters) entregue ✅ — próximo: Etapa 3C (probabilidade "seu histórico vs. média externa" no Raio-X)
+## Status Atual: Etapa 3C (Painel Super Admin `/admin`) entregue ✅ — próximo: Etapa 3D (probabilidade "seu histórico vs. média externa" no Raio-X)
 
 ### Roadmap (reorganizado em 08/12/2026, detalhes em `docs/PRD.md` seção 4)
 | Etapa | Escopo | Status |
 | --- | --- | --- |
 | **1** | Site redondo para teste e uso real: `/dashboard` e `/dashboard/analytics`, criar/editar/liquidar/excluir apostas e seleções, gestão de banca (`R$` e `u`), loading/erro/estado vazio | ✅ Entregue em 08/12/2026 (validar no uso diário) |
 | **2** | APIs esportivas gratuitas (API-Football + BALLDONTLIE) com cache no PostgreSQL, agenda no modal e Radar de Jogos | ✅ Entregue em 08/12/2026 |
-| **3** | Motor de probabilidades baseado no perfil e nos filtros do apostador (histórico + dados externos) | 🟡 3A e 3B entregues em 09/12/2026 (perfil + aderência no Radar; múltiplas bancas + Auditoria de Tipsters); 3C próxima |
+| **3** | Motor de probabilidades baseado no perfil e nos filtros do apostador (histórico + dados externos) | 🟡 3A, 3B e 3C entregues em 09/12/2026 (perfil + aderência no Radar; múltiplas bancas + Auditoria de Tipsters; Painel Super Admin); 3D próxima |
 | **4** | Automação WhatsApp & Telegram (`n8n` + IA): texto, print, áudio e comandos rápidos | ⏳ Final / escala |
+
+---
+
+## Etapa 3C — Painel Super Admin `/admin` ✅ (09/12/2026)
+- **Schema & role:** `User` ganhou `plan` (enum `Plan`: `FREE`/`PRO`/`ANNUAL`, default FREE) e `planPrice` (Float, valor do ciclo: mensal no PRO, anual no ANNUAL); `PlanStatus` ganhou `INACTIVE` (mantidos `TRIAL`/`ACTIVE`/`PAST_DUE`/`CANCELED` do webhook de billing, que agora também grava `plan`/`planPrice`). `db push` aditivo no Supabase. `ADMIN_EMAIL` (lista por vírgula) promove a ADMIN no cadastro e, para contas existentes, no próximo acesso (`resolveRole` em `src/lib/admin.ts`).
+- **Proteção:** `/admin` no layout (sessão + ADMIN), `/api/admin/*` com `requireApiAdmin` (401 sem sessão, 403 sem role) e o `proxy.ts` respondendo 401 JSON sem cookie. Admin não rebaixa a si mesmo nem conta do `ADMIN_EMAIL`; toda edição grava `CrmLog` `ADMIN_USER_UPDATED`.
+- **APIs:** `GET /api/admin/overview` (usuários, ativos, MRR com regra única `monthlyRevenue` em `src/lib/plans.ts`: anual ÷ 12, também usada no `/admin/crm`; total de apostas; cota de hoje via `getSportsApiUsageToday` do contador `SportsApiUsage` da Etapa 2), `GET /api/admin/users` (`q`, `plan`, `status`, `role`, paginação) e `PATCH /api/admin/users/[id]` (`plan`, `planStatus`, `role`, `planPrice`, `extendTrialDays`; preço de tabela PRO 49,90/mês e ANNUAL 478,80/ano quando omitido).
+- **UI `/admin` (item "Super Admin" na sidebar):** 5 cards (Usuários, Ativos, MRR com parcela anual, Apostas Totais, Cota Gratuita API-Football/BALLDONTLIE com barra e aviso de modo demo) e tabela de clientes com busca, filtro por plano/status, Ativar/Desativar, "+7 dias" (liberar acesso) e Editar (plano, status, preço, role).
+- **Validação:** `prisma generate`, `tsc --noEmit`, `eslint` e `npm run build` ok; APIs testadas no `next dev` com contas de teste no Supabase (401/403/422/400/404, MRR anual 478,80 → 39,90, desativar, +7 dias), apagadas depois. Falta clicar a tela logado no navegador. Próximo (3D): probabilidade "no seu histórico vs. média externa" por mercado/linha no Raio-X.
 
 ---
 

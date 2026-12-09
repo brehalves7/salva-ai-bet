@@ -18,6 +18,15 @@ enum PlanStatus {
   ACTIVE
   PAST_DUE
   CANCELED
+  /// Desativado manualmente pelo Super Admin (Etapa 3C).
+  INACTIVE
+}
+
+/// Plano comercial (Etapa 3C). ANNUAL guarda em `planPrice` o valor do ano inteiro.
+enum Plan {
+  FREE
+  PRO
+  ANNUAL
 }
 
 enum BetType {
@@ -74,6 +83,9 @@ model User {
   telegramId        String?    @unique
   linkCode          String?    @unique
   planStatus        PlanStatus @default(TRIAL)
+  plan              Plan       @default(FREE)
+  /// Valor cobrado por ciclo: mensal no PRO, anual no ANNUAL (o MRR divide por 12).
+  planPrice         Float?
   trialEndsAt       DateTime?
   lastInteractionAt DateTime?
   createdAt         DateTime   @default(now())
@@ -88,6 +100,7 @@ model User {
   bettingProfile UserBettingProfile?
 
   @@index([planStatus])
+  @@index([plan])
   @@index([lastInteractionAt])
 }
 

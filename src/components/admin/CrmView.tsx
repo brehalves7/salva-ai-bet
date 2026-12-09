@@ -48,6 +48,12 @@ function PlanStatusBadge({ status }: { status: PlanStatus }) {
           CANCELADO
         </span>
       );
+    case "INACTIVE":
+      return (
+        <span className="inline-flex items-center gap-1 rounded-full border border-zinc-600/40 bg-zinc-700/20 px-2.5 py-0.5 text-[11px] font-semibold text-zinc-400">
+          INATIVO
+        </span>
+      );
   }
 }
 

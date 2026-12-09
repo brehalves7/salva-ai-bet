@@ -2,6 +2,7 @@ import { cache } from "react";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { auth } from "@/lib/auth";
+import { resolveRole } from "@/lib/admin";
 
 /**
  * Sessão atual (deduplicada por request). A proteção de rotas fica nos layouts;
@@ -20,6 +21,6 @@ export async function requireUser() {
 
 export async function requireAdmin() {
   const user = await requireUser();
-  if (user.role !== "ADMIN") redirect("/dashboard");
-  return user;
+  if ((await resolveRole(user)) !== "ADMIN") redirect("/dashboard");
+  return { ...user, role: "ADMIN" as const };
 }

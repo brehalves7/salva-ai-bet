@@ -9,6 +9,7 @@ import {
   Radar,
   Scale,
   Users,
+  ShieldCheck,
   TrendingUp,
   Copy,
   Check,
@@ -36,6 +37,7 @@ const PLAN_LABELS: Record<string, string> = {
   ACTIVE: "Ativo",
   PAST_DUE: "Pendente",
   CANCELED: "Cancelado",
+  INACTIVE: "Inativo",
 };
 
 const navItems = [
@@ -62,6 +64,13 @@ const navItems = [
     label: "Auditoria de Tipsters",
     description: "Vale assinar o VIP?",
     icon: Scale,
+  },
+  {
+    href: "/admin",
+    label: "Super Admin",
+    description: "Métricas, clientes e cota das APIs",
+    icon: ShieldCheck,
+    adminOnly: true,
   },
   {
     href: "/admin/crm",
@@ -197,8 +206,8 @@ export function DashboardShell({
             .map((item) => {
             const Icon = item.icon;
             const isActive =
-              item.href === "/dashboard"
-                ? pathname === "/dashboard"
+              item.href === "/dashboard" || item.href === "/admin"
+                ? pathname === item.href
                 : pathname.startsWith(item.href);
 
             return (
