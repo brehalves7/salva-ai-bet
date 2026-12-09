@@ -92,6 +92,7 @@ export function SettleBetDialog({
   );
   const [busy, setBusy] = useState<"save" | "delete" | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState(false);
 
   const typedOdds = useMemo(() => {
     const result: Record<string, number> = {};
@@ -220,19 +221,17 @@ export function SettleBetDialog({
   }
 
   async function remove() {
-    if (!window.confirm("Excluir este bilhete e todas as seleções? Isso não pode ser desfeito.")) {
-      return;
-    }
     setBusy("delete");
     try {
       await request(`/api/bets/${bet.id}`, "DELETE");
-      toast.success("Bilhete excluído.");
+      toast.success("Bilhete excluído. Banca e Raio-X atualizados.");
       onClose();
       router.refresh();
     } catch (err) {
       const message = err instanceof Error ? err.message : "Falha ao excluir.";
       setError(message);
       toast.error(message);
+      setConfirmDelete(false);
     } finally {
       setBusy(null);
     }
@@ -293,12 +292,37 @@ export function SettleBetDialog({
               </span>
             )}
           </div>
+          {confirmDelete ? (
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+              <span className="text-xs text-red-300">Excluir o bilhete e todas as seleções? Não dá para desfazer.</span>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => setConfirmDelete(false)}
+                  disabled={busy !== null}
+                  className="rounded-xl border border-zinc-800 px-4 py-2.5 text-sm font-medium text-zinc-300 transition-colors hover:bg-zinc-800 disabled:opacity-50 cursor-pointer"
+                >
+                  Manter
+                </button>
+                <button
+                  type="button"
+                  onClick={remove}
+                  disabled={busy !== null}
+                  className="inline-flex items-center gap-2 rounded-xl bg-red-500 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-red-400 disabled:opacity-60 cursor-pointer"
+                >
+                  {busy === "delete" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />}
+                  Excluir
+                </button>
+              </div>
+            </div>
+          ) : (
           <div className="flex gap-2">
             <button
               type="button"
-              onClick={remove}
+              onClick={() => setConfirmDelete(true)}
               disabled={busy !== null}
               title="Excluir bilhete"
+              aria-label="Excluir bilhete"
               className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-800 px-3 py-2.5 text-sm text-zinc-400 transition-colors hover:border-red-500/40 hover:bg-red-500/10 hover:text-red-400 disabled:opacity-50 cursor-pointer"
             >
               {busy === "delete" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />}
@@ -321,6 +345,7 @@ export function SettleBetDialog({
               Salvar
             </button>
           </div>
+          )}
         </div>
       }
     >

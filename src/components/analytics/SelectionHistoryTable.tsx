@@ -1,6 +1,7 @@
 import type { SelectionView } from "@/lib/view-types";
 import { MARKET_CATEGORY_LABELS } from "@/components/analytics/XRayFilterBar";
 import { formatOdd } from "@/lib/utils";
+import { BET_TYPE_LABELS } from "@/lib/bet-ui";
 import { Check, X, Clock, RotateCcw } from "lucide-react";
 
 interface SelectionHistoryTableProps {
@@ -19,6 +20,20 @@ function SelectionStatusBadge({ status }: { status: SelectionView["status"] }) {
     return (
       <span className="inline-flex items-center gap-1 rounded-full border border-red-500/30 bg-red-500/15 px-2.5 py-0.5 text-[11px] font-bold text-red-400">
         ERROU <X className="h-3 w-3" />
+      </span>
+    );
+  }
+  if (status === "HALF_GREEN") {
+    return (
+      <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-bold text-emerald-300">
+        ½ BATEU <Check className="h-3 w-3" />
+      </span>
+    );
+  }
+  if (status === "HALF_RED") {
+    return (
+      <span className="inline-flex items-center gap-1 rounded-full border border-red-500/30 bg-red-500/10 px-2.5 py-0.5 text-[11px] font-bold text-red-300">
+        ½ ERROU <X className="h-3 w-3" />
       </span>
     );
   }
@@ -50,7 +65,7 @@ function TicketStatusCell({ sel }: { sel: SelectionView }) {
         <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/15 px-2 py-0.5 text-[11px] font-bold text-emerald-400">
           GREEN <Check className="h-3 w-3" />
         </span>
-        <span className="text-[10px] text-zinc-500">{sel.ticketType}</span>
+        <span className="text-[10px] text-zinc-500">{BET_TYPE_LABELS[sel.ticketType]}</span>
       </div>
     );
   }
@@ -82,6 +97,29 @@ function TicketStatusCell({ sel }: { sel: SelectionView }) {
           </span>
         )}
       </div>
+    );
+  }
+
+  if (sel.ticketStatus === "HALF_GREEN" || sel.ticketStatus === "HALF_RED") {
+    const isGreen = sel.ticketStatus === "HALF_GREEN";
+    return (
+      <span
+        className={
+          isGreen
+            ? "inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-bold text-emerald-300"
+            : "inline-flex items-center gap-1 rounded-full border border-red-500/30 bg-red-500/10 px-2 py-0.5 text-[11px] font-bold text-red-300"
+        }
+      >
+        {isGreen ? "½ GREEN" : "½ RED"}
+      </span>
+    );
+  }
+
+  if (sel.ticketStatus === "VOID") {
+    return (
+      <span className="inline-flex items-center gap-1 rounded-full border border-zinc-700 bg-zinc-800 px-2 py-0.5 text-[11px] font-bold text-zinc-300">
+        VOID
+      </span>
     );
   }
 

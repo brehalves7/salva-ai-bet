@@ -5,9 +5,11 @@ import { jsonError, requireApiUser } from "@/lib/api-session";
 import {
   BetValidationError,
   betInclude,
+  manualSettlement,
   parseSelections,
   recalculateBet,
   round2,
+  settlementToData,
 } from "@/lib/bets";
 import { calculateUnits, classifyBetType } from "@/lib/utils";
 
@@ -97,7 +99,22 @@ export async function PATCH(req: NextRequest, ctx: RouteContext<"/api/bets/[id]"
         data.profit = new Prisma.Decimal(round2(existing.returnAmount.toNumber() - stake));
       }
       await tx.bet.update({ where: { id }, data });
-      await recalculateBet(tx, id);
+
+      // Meio Green/Red definido manualmente (sem perna "meio") não pode ser
+      // sobrescrito pelo cálculo das pernas: recalcula só os valores.
+      const legStatuses = (newSelections ?? existing.selections).map((s) => s.status);
+      const hasHalfLeg = legStatuses.some((s) => s === "HALF_GREEN" || s === "HALF_RED");
+      const hasPendingLeg = legStatuses.some((s) => s === undefined || s === "PENDING");
+      if (
+        (existing.status === "HALF_GREEN" || existing.status === "HALF_RED") &&
+        !hasHalfLeg &&
+        !hasPendingLeg
+      ) {
+        const result = manualSettlement({ status: existing.status, stake, totalOdd });
+        await tx.bet.update({ where: { id }, data: settlementToData(result) });
+      } else {
+        await recalculateBet(tx, id);
+      }
       return tx.bet.findUniqueOrThrow({ where: { id }, include: betInclude });
     });
 

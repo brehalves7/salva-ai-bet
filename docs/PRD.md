@@ -1,5 +1,7 @@
 # PRD — Salva Aí Bet (SaaS de Gestão de Banca & Raio-X Estatístico)
 
+> **Última revisão:** 08/12/2026 — roadmap reorganizado: primeiro o site redondo para teste e uso real; WhatsApp/Telegram ficam para o final (ver seção 4).
+
 ## 1. Visão Geral do Produto
 
 O **Salva Aí Bet** é um SaaS de gestão profissional de banca para apostadores esportivos, projetado com estética **Dark Fintech Esportiva** (grafite/obsidiana com acentos em verde esmeralda `#10B981` e tipografia tabular).
@@ -62,3 +64,31 @@ Além da gestão financeira tradicional, o Salva Aí Bet oferece o **Raio-X & Pr
 - **Banco de Dados:** PostgreSQL + Prisma ORM 7 (`@prisma/adapter-pg`).
 - **Autenticação:** Better Auth (`better-auth` + `prismaAdapter` + `emailAndPassword`).
 - **Integrações:** Webhooks n8n (`x-webhook-secret`) e Gateway de Pagamento (`BILLING_WEBHOOK_SECRET`).
+
+---
+
+## 4. Roadmap Priorizado (revisado em 08/12/2026)
+
+A ordem abaixo prioriza ter o **site web redondo para uso diário com dados reais** antes de qualquer automação. O registro via WhatsApp/Telegram (seção 2.2) continua no escopo do produto, mas passa a ser a **última etapa**.
+
+### Etapa 1 — Site Redondo para Teste & Uso Real (08/12/2026 — Prioridade Atual)
+- Polimento do `/dashboard` e `/dashboard/analytics` (Raio-X).
+- Usabilidade completa de cadastro, **edição**, liquidação e exclusão de apostas e seleções: *Criar Aposta*, *Cashout*, *Void*, *Meio Green/Red* e liquidação perna a perna.
+- Gestão de banca: saldo inicial, valor da unidade (`R$` e `u`), saldo atual e valor em jogo.
+- Feedback visual claro: loading, erro e estados vazios orientativos; validações com mensagens amigáveis; responsividade no celular.
+- KPIs consistentes entre painel e Raio-X (ROI, unidades, taxa no campo vs. bilhete).
+
+### Etapa 2 — API Esportiva Externa (Jogadores & Times) com Cache
+- Integração com provedor externo de dados de jogos, ligas, times e jogadores.
+- Camada de cache (banco/memória) para respeitar limites e custo do provedor.
+- Autocomplete de jogos/times/jogadores no cadastro, reduzindo variação de grafia além do `normalizeEntityName()`.
+
+### Etapa 3 — Probabilidades Baseadas no Perfil do Apostador
+- Cruzamento dos dados externos com o histórico de `BetSelection` do usuário.
+- Filtros pessoais: mais/menos escanteios, gols, cartões, linhas e mercados preferidos.
+- Probabilidades contextualizadas ao perfil (ex.: "Over 8.5 escanteios do Flamengo em casa: 71% no seu histórico vs. 64% na média externa").
+
+### Etapa 4 (Final / Escala) — Automação WhatsApp & Telegram (`n8n` + IA)
+- Ingestão por texto, print e áudio via `POST /api/webhooks/n8n/bet-ingest` (já existente e idempotente).
+- Filtros avançados e comandos rápidos pelo chat (ex.: saldo, pendentes, liquidar).
+- Vinculação por telefone, Telegram ID ou código `SAB-XXXX`.

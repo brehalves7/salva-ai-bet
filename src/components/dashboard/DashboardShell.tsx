@@ -29,6 +29,13 @@ interface DashboardShellProps {
   isAdmin?: boolean;
 }
 
+const PLAN_LABELS: Record<string, string> = {
+  TRIAL: "Teste",
+  ACTIVE: "Ativo",
+  PAST_DUE: "Pendente",
+  CANCELED: "Cancelado",
+};
+
 const navItems = [
   {
     href: "/dashboard",
@@ -121,9 +128,9 @@ export function DashboardShell({
         {/* Cartão de Vínculo SAB-XXXX + Status do Bot */}
         <div className="rounded-2xl border border-zinc-800 bg-zinc-900/80 p-3.5 space-y-3">
           <div className="flex items-center justify-between">
-            <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-emerald-400">
-              <span className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse" />
-              Bot Online
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-amber-400">
+              <span className="h-2 w-2 rounded-full bg-amber-400" />
+              Bot em breve
             </span>
             <span className="inline-flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
               <Bot className="h-3 w-3 text-emerald-400" />
@@ -161,8 +168,8 @@ export function DashboardShell({
           </div>
 
           <p className="text-[11px] leading-snug text-zinc-500">
-            Envie prints, textos ou áudios no WhatsApp/Telegram com este código
-            vinculado.
+            Guarde este código: ele vai vincular seu WhatsApp/Telegram quando o
+            registro por chat for liberado. Por enquanto, registre pelo painel.
           </p>
         </div>
 
@@ -233,7 +240,7 @@ export function DashboardShell({
                   {userName}
                 </p>
                 <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[9px] font-bold uppercase text-emerald-400">
-                  {planStatus}
+                  {PLAN_LABELS[planStatus] ?? planStatus}
                 </span>
               </div>
               <p className="truncate text-[11px] text-zinc-500">{userEmail}</p>

@@ -24,9 +24,13 @@ export function ProbabilityCards({
 
   const insightMessage =
     fieldTotal === 0
-      ? "Nenhuma seleção liquidada para os filtros atuais. Ajuste os filtros para visualizar diagnósticos."
+      ? "Nenhuma seleção liquidada para os filtros atuais. Liquide as pernas dos seus bilhetes ou ajuste os filtros para ver o diagnóstico."
+      : fieldTotal < 10
+      ? `Amostra ainda pequena: ${fieldTotal} ${fieldTotal === 1 ? "seleção liquidada" : "seleções liquidadas"}. Com pelo menos 10 o diagnóstico fica mais confiável; por enquanto, ${formatPercent(fieldHitRate)} de acerto no campo e ${formatPercent(ticketHitRate)} dos bilhetes no lucro.`
       : gap >= 15
       ? `Sua leitura de campo é forte (${formatPercent(fieldHitRate)} de acerto real), mas bilhetes combinados derrubam sua taxa financeira para ${formatPercent(ticketHitRate)}. ${multiLegLossCount} seleções corretas foram perdidas por outra perna na múltipla — testar entradas simples pode destravar seu ROI.`
+      : fieldHitRate < 50
+      ? `Seu acerto no campo está em ${formatPercent(fieldHitRate)}. Use o ranking abaixo para cortar os mercados com pior taxa e concentrar a stake onde você acerta mais.`
       : `Excelente alinhamento entre leitura de campo (${formatPercent(fieldHitRate)}) e retorno financeiro do bilhete (${formatPercent(ticketHitRate)}). Continue priorizando mercados onde sua margem se sustenta.`;
 
   return (

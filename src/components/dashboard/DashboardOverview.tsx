@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { Fragment, useMemo, useState } from "react";
 import Link from "next/link";
 import type { BetStatus, BetType } from "@prisma/client";
 import {
@@ -19,14 +19,19 @@ import {
   XCircle,
   Clock,
   ArrowRight,
-  SlidersHorizontal,
   Plus,
   Gavel,
-  PencilLine,
+  Pencil,
+  Settings2,
+  ChevronDown,
+  Ticket,
 } from "lucide-react";
 import { NewBetDialog } from "@/components/bets/NewBetDialog";
 import { SettleBetDialog } from "@/components/bets/SettleBetDialog";
-import type { BankrollView, BetView } from "@/lib/view-types";
+import { BankrollDialog } from "@/components/bets/BankrollDialog";
+import { STATUS_LABELS } from "@/lib/bet-ui";
+import { computeBankrollMetrics } from "@/lib/metrics";
+import type { BankrollView, BetView, SelectionView } from "@/lib/view-types";
 import {
   cn,
   formatBRL,
@@ -36,13 +41,21 @@ import {
 } from "@/lib/utils";
 
 const BET_TYPE_LABELS: Record<BetType | "ALL", string> = {
-  ALL: "Todas",
+  ALL: "Todos os tipos",
   SIMPLES: "Simples",
   DUPLA: "Dupla",
   TRIPLA: "Tripla",
   MULTIPLA: "Múltipla",
   CRIAR_APOSTA: "Criar Aposta",
 };
+
+type StatusFilter = "ALL" | "PENDING" | "SETTLED";
+
+const STATUS_FILTERS: { value: StatusFilter; label: string }[] = [
+  { value: "ALL", label: "Todos" },
+  { value: "PENDING", label: "Pendentes" },
+  { value: "SETTLED", label: "Liquidados" },
+];
 
 function StatusPill({ status }: { status: BetStatus }) {
   switch (status) {
@@ -95,27 +108,33 @@ function StatusPill({ status }: { status: BetStatus }) {
   }
 }
 
+const LEG_COLORS: Record<BetStatus, string> = {
+  GREEN: "bg-emerald-400",
+  HALF_GREEN: "bg-emerald-300/70",
+  RED: "bg-red-400",
+  HALF_RED: "bg-red-300/70",
+  VOID: "bg-zinc-500",
+  CASHOUT: "bg-emerald-300",
+  PENDING: "bg-amber-400",
+};
+
+const LEG_TEXT: Record<BetStatus, string> = {
+  GREEN: "text-emerald-400",
+  HALF_GREEN: "text-emerald-300",
+  RED: "text-red-400",
+  HALF_RED: "text-red-300",
+  VOID: "text-zinc-400",
+  CASHOUT: "text-emerald-300",
+  PENDING: "text-amber-400",
+};
+
 function SourceBadge({ bet }: { bet: BetView }) {
   const channelLabel =
-    bet.source === "WHATSAPP"
-      ? "WhatsApp"
-      : bet.source === "TELEGRAM"
-      ? "Telegram"
-      : "Web";
-
+    bet.source === "WHATSAPP" ? "WhatsApp" : bet.source === "TELEGRAM" ? "Telegram" : "Web";
   const ChannelIcon =
-    bet.source === "WHATSAPP"
-      ? MessageSquare
-      : bet.source === "TELEGRAM"
-      ? Send
-      : Globe;
-
+    bet.source === "WHATSAPP" ? MessageSquare : bet.source === "TELEGRAM" ? Send : Globe;
   const MediaIcon =
-    bet.mediaType === "IMAGE"
-      ? ImageIcon
-      : bet.mediaType === "AUDIO"
-      ? Mic
-      : FileText;
+    bet.mediaType === "IMAGE" ? ImageIcon : bet.mediaType === "AUDIO" ? Mic : FileText;
 
   return (
     <div className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-950 px-2 py-1 text-[11px] text-zinc-300">
@@ -125,13 +144,119 @@ function SourceBadge({ bet }: { bet: BetView }) {
           bet.source === "WHATSAPP"
             ? "text-emerald-400"
             : bet.source === "TELEGRAM"
-            ? "text-sky-400"
-            : "text-zinc-400"
+              ? "text-sky-400"
+              : "text-zinc-400"
         )}
       />
       <span>{channelLabel}</span>
       <span className="text-zinc-600">•</span>
       <MediaIcon className="h-3 w-3 text-zinc-400" />
+    </div>
+  );
+}
+
+/** Lista das pernas do bilhete com o resultado de cada uma. */
+function LegList({ selections }: { selections: SelectionView[] }) {
+  return (
+    <ul className="space-y-1.5">
+      {selections.map((sel, i) => (
+        <li key={sel.id} className="flex items-start gap-2 text-[11px]">
+          <span className={cn("mt-1 h-2 w-2 shrink-0 rounded-full", LEG_COLORS[sel.status])} />
+          <div className="min-w-0 flex-1">
+            <p className="text-zinc-200">
+              <span className="mr-1 text-zinc-500 tabular-nums">{i + 1}.</span>
+              {sel.matchName}
+              <span className="text-zinc-500"> — {sel.market}</span>
+            </p>
+          </div>
+          {sel.odd !== null && (
+            <span className="shrink-0 font-mono text-zinc-400 tabular-nums">{formatOdd(sel.odd)}</span>
+          )}
+          <span className={cn("w-16 shrink-0 text-right font-semibold", LEG_TEXT[sel.status])}>
+            {STATUS_LABELS[sel.status]}
+          </span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function formatBetDate(iso: string) {
+  return new Date(iso).toLocaleDateString("pt-BR", {
+    day: "2-digit",
+    month: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+function ResultCell({ bet, unitValue }: { bet: BetView; unitValue: number }) {
+  if (bet.status === "PENDING") {
+    return (
+      <div>
+        <p className="font-medium text-zinc-400">Pot. {formatBRL(bet.potentialReturn)}</p>
+        <p className="text-[11px] text-zinc-500">Aguardando</p>
+      </div>
+    );
+  }
+  return (
+    <div>
+      <p
+        className={cn(
+          "font-semibold",
+          bet.profit > 0 ? "text-emerald-400" : bet.profit < 0 ? "text-red-400" : "text-zinc-300"
+        )}
+      >
+        {formatBRL(bet.profit, { showSign: true })}
+      </p>
+      <p className="text-[11px] text-zinc-500">
+        {formatUnits(unitValue > 0 ? bet.profit / unitValue : 0, { showSign: true })}
+      </p>
+    </div>
+  );
+}
+
+function BetActions({
+  bet,
+  onSettle,
+  onEdit,
+}: {
+  bet: BetView;
+  onSettle: () => void;
+  onEdit: () => void;
+}) {
+  return (
+    <div className="flex items-center justify-end gap-1.5">
+      <button
+        type="button"
+        onClick={onEdit}
+        title="Editar stake, odds, casa ou seleções"
+        aria-label="Editar aposta"
+        className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-800 px-2.5 py-1.5 text-[11px] font-medium text-zinc-400 transition-colors hover:text-zinc-100 cursor-pointer"
+      >
+        <Pencil className="h-3.5 w-3.5" />
+        <span className="sm:hidden xl:inline">Editar</span>
+      </button>
+      {bet.status === "PENDING" ? (
+        <button
+          type="button"
+          onClick={onSettle}
+          className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5 text-[11px] font-semibold text-amber-400 transition-colors hover:bg-amber-500/20 cursor-pointer"
+        >
+          <Gavel className="h-3.5 w-3.5" />
+          Liquidar
+        </button>
+      ) : (
+        <button
+          type="button"
+          onClick={onSettle}
+          title="Corrigir resultado ou excluir"
+          className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-800 px-2.5 py-1.5 text-[11px] font-medium text-zinc-400 transition-colors hover:text-zinc-100 cursor-pointer"
+        >
+          <Gavel className="h-3.5 w-3.5" />
+          Resultado
+        </button>
+      )}
     </div>
   );
 }
@@ -144,117 +269,137 @@ export function DashboardOverview({
   bets: BetView[];
 }) {
   const [selectedType, setSelectedType] = useState<BetType | "ALL">("ALL");
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>("ALL");
   const [newBetOpen, setNewBetOpen] = useState(false);
+  const [bankrollOpen, setBankrollOpen] = useState(false);
   const [settlingId, setSettlingId] = useState<string | null>(null);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
+
   const settlingBet = settlingId ? bets.find((b) => b.id === settlingId) ?? null : null;
+  const editingBet = editingId ? bets.find((b) => b.id === editingId) ?? null : null;
+  const unitValue = bankroll.unitValue;
 
   const filteredBets = useMemo(() => {
-    if (selectedType === "ALL") return bets;
-    return bets.filter((bet) => bet.type === selectedType);
-  }, [selectedType, bets]);
+    return bets.filter((bet) => {
+      if (selectedType !== "ALL" && bet.type !== selectedType) return false;
+      if (statusFilter === "PENDING" && bet.status !== "PENDING") return false;
+      if (statusFilter === "SETTLED" && bet.status === "PENDING") return false;
+      return true;
+    });
+  }, [selectedType, statusFilter, bets]);
 
-  const metrics = useMemo(() => {
-    const settledBets = bets.filter((b) => b.status !== "PENDING");
-    const totalProfit = settledBets.reduce((sum, b) => sum + b.profit, 0);
-    const totalStaked = settledBets.reduce((sum, b) => sum + b.stake, 0);
-    const currentBalance = bankroll.initialBalance + totalProfit;
-    const roi = totalStaked > 0 ? (totalProfit / totalStaked) * 100 : 0;
+  const metrics = useMemo(() => computeBankrollMetrics(bankroll, bets), [bankroll, bets]);
 
-    const allSettledSelections = bets.flatMap((b) => b.selections).filter(
-      (s) => s.status === "GREEN" || s.status === "RED"
-    );
-    const greenSelections = allSettledSelections.filter(
-      (s) => s.status === "GREEN"
-    ).length;
-    const realWinrate =
-      allSettledSelections.length > 0
-        ? (greenSelections / allSettledSelections.length) * 100
-        : 0;
+  function toggleExpanded(id: string) {
+    setExpanded((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
 
-    const totalUnitsProfit = totalProfit / bankroll.unitValue;
-    const totalUnitsStaked = totalStaked / bankroll.unitValue;
-
-    return {
-      currentBalance,
-      totalProfit,
-      roi,
-      realWinrate,
-      greenSelections,
-      totalSelections: allSettledSelections.length,
-      totalUnitsProfit,
-      totalUnitsStaked,
-      settledCount: settledBets.length,
-      pendingCount: bets.length - settledBets.length,
-    };
-  }, [bets, bankroll]);
+  const hasBets = bets.length > 0;
 
   return (
     <div className="space-y-8">
       {/* Header */}
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between border-b border-zinc-800/80 pb-6">
+      <div className="flex flex-col gap-4 border-b border-zinc-800/80 pb-6 lg:flex-row lg:items-center lg:justify-between">
         <div>
           <p className="text-xs font-semibold uppercase tracking-widest text-emerald-400">
             Visão Geral da Banca
           </p>
-          <h1 className="mt-1 text-2xl sm:text-3xl font-bold tracking-tight text-zinc-50">
+          <h1 className="mt-1 text-2xl font-bold tracking-tight text-zinc-50 sm:text-3xl">
             {bankroll.name}
           </h1>
           <p className="mt-1 text-sm text-zinc-400">
-            Acompanhamento em Reais (R$) e Unidades (u) com ingestão via
-            WhatsApp &amp; Telegram.
+            Acompanhamento em Reais (R$) e Unidades (u). 1u ={" "}
+            <span className="tabular-nums">{formatBRL(unitValue)}</span>.
           </p>
         </div>
 
-        <div className="flex flex-col gap-2 sm:flex-row">
-        <button
-          type="button"
-          onClick={() => setNewBetOpen(true)}
-          disabled={!bankroll.id}
-          className="inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-500 px-4 py-2.5 text-sm font-semibold text-zinc-950 hover:bg-emerald-400 transition-colors disabled:opacity-50 cursor-pointer"
-        >
-          <Plus className="h-4 w-4" />
-          <span>Nova Aposta</span>
-        </button>
-        <Link
-          href="/dashboard/analytics"
-          className="inline-flex items-center justify-center gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-2.5 text-sm font-semibold text-emerald-400 hover:bg-emerald-500/20 transition-colors"
-        >
-          <Radar className="h-4 w-4" />
-          <span>Abrir Raio-X Estatístico</span>
-          <ArrowRight className="h-4 w-4" />
-        </Link>
+        <div className="grid grid-cols-2 gap-2 sm:flex">
+          <button
+            type="button"
+            onClick={() => setNewBetOpen(true)}
+            disabled={!bankroll.id}
+            className="col-span-2 inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-500 px-4 py-2.5 text-sm font-semibold text-zinc-950 transition-colors hover:bg-emerald-400 disabled:opacity-50 cursor-pointer sm:col-span-1"
+          >
+            <Plus className="h-4 w-4" />
+            <span>Nova Aposta</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setBankrollOpen(true)}
+            disabled={!bankroll.id}
+            className="inline-flex items-center justify-center gap-2 rounded-xl border border-zinc-800 bg-zinc-900 px-4 py-2.5 text-sm font-semibold text-zinc-200 transition-colors hover:bg-zinc-800 disabled:opacity-50 cursor-pointer"
+          >
+            <Settings2 className="h-4 w-4" />
+            <span>Banca</span>
+          </button>
+          <Link
+            href="/dashboard/analytics"
+            className="inline-flex items-center justify-center gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-2.5 text-sm font-semibold text-emerald-400 transition-colors hover:bg-emerald-500/20"
+          >
+            <Radar className="h-4 w-4" />
+            <span>Raio-X</span>
+            <ArrowRight className="hidden h-4 w-4 sm:block" />
+          </Link>
         </div>
       </div>
+
+      {!bankroll.id && (
+        <p className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-300">
+          Não encontramos sua banca. Saia e entre novamente; se continuar, a conta precisa ser recriada.
+        </p>
+      )}
 
       {/* KPI Cards */}
       <section className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <div className="rounded-2xl border border-emerald-500/30 bg-zinc-900/80 p-5 shadow-lg shadow-emerald-500/5">
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
-              Banca Principal
+              Saldo da Banca
             </span>
-            <div className="rounded-xl bg-emerald-500/15 p-2 text-emerald-400">
+            <button
+              type="button"
+              onClick={() => setBankrollOpen(true)}
+              disabled={!bankroll.id}
+              title="Configurar saldo inicial e unidade"
+              className="rounded-xl bg-emerald-500/15 p-2 text-emerald-400 transition-colors hover:bg-emerald-500/25 cursor-pointer"
+            >
               <Wallet className="h-4 w-4" />
-            </div>
+            </button>
           </div>
           <p className="mt-3 text-2xl font-bold text-zinc-50 tabular-nums">
             {formatBRL(metrics.currentBalance)}
           </p>
           <div className="mt-2 flex items-center justify-between text-xs tabular-nums">
-            <span className="text-zinc-500">
-              Inicial: {formatBRL(bankroll.initialBalance)}
-            </span>
-            <span className="font-semibold text-emerald-400">
+            <span className="text-zinc-500">Inicial: {formatBRL(bankroll.initialBalance)}</span>
+            <span
+              className={cn(
+                "font-semibold",
+                metrics.totalProfit > 0
+                  ? "text-emerald-400"
+                  : metrics.totalProfit < 0
+                    ? "text-red-400"
+                    : "text-zinc-400"
+              )}
+            >
               {formatBRL(metrics.totalProfit, { showSign: true })}
             </span>
           </div>
+          {metrics.pendingStake > 0 && (
+            <p className="mt-1 text-[11px] text-amber-400 tabular-nums">
+              Em jogo: {formatBRL(metrics.pendingStake)} • Livre: {formatBRL(metrics.availableBalance)}
+            </p>
+          )}
         </div>
 
         <div className="rounded-2xl border border-zinc-800 bg-zinc-900/80 p-5">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
-              ROI Geral
-            </span>
+            <span className="text-xs font-semibold uppercase tracking-wider text-zinc-400">ROI Geral</span>
             <div className="rounded-xl bg-zinc-800 p-2 text-emerald-400">
               <TrendingUp className="h-4 w-4" />
             </div>
@@ -262,37 +407,39 @@ export function DashboardOverview({
           <p
             className={cn(
               "mt-3 text-2xl font-bold tabular-nums",
-              metrics.roi >= 0 ? "text-emerald-400" : "text-red-400"
+              metrics.roi > 0 ? "text-emerald-400" : metrics.roi < 0 ? "text-red-400" : "text-zinc-50"
             )}
           >
-            {metrics.roi >= 0 ? "+" : ""}
+            {metrics.roi > 0 ? "+" : ""}
             {formatPercent(metrics.roi)}
           </p>
           <div className="mt-2 flex items-center justify-between text-xs text-zinc-400 tabular-nums">
+            <span>Lucro: {formatUnits(metrics.totalUnitsProfit, { showSign: true })}</span>
             <span>
-              Lucro: {formatUnits(metrics.totalUnitsProfit, { showSign: true })}
+              {metrics.settledCount} {metrics.settledCount === 1 ? "liquidado" : "liquidados"}
             </span>
-            <span>{metrics.settledCount} liquidadas</span>
           </div>
         </div>
 
         <div className="rounded-2xl border border-zinc-800 bg-zinc-900/80 p-5">
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
-              Winrate Real
+              Acerto no Campo
             </span>
             <div className="rounded-xl bg-zinc-800 p-2 text-emerald-400">
               <Target className="h-4 w-4" />
             </div>
           </div>
           <p className="mt-3 text-2xl font-bold text-zinc-50 tabular-nums">
-            {formatPercent(metrics.realWinrate)}
+            {metrics.fieldTotal > 0 ? formatPercent(metrics.fieldHitRate) : "—"}
           </p>
           <div className="mt-2 flex items-center justify-between text-xs text-zinc-400 tabular-nums">
             <span>
-              {metrics.greenSelections}/{metrics.totalSelections} seleções no campo
+              {metrics.fieldHits}/{metrics.fieldTotal} seleções bateram
             </span>
-            <span className="text-emerald-400 font-medium">Raio-X</span>
+            <span>
+              Bilhetes: {metrics.ticketTotal > 0 ? formatPercent(metrics.ticketHitRate) : "—"}
+            </span>
           </div>
         </div>
 
@@ -305,211 +452,281 @@ export function DashboardOverview({
               <Coins className="h-4 w-4" />
             </div>
           </div>
-          <p className="mt-3 text-2xl font-bold text-zinc-50 tabular-nums">
-            {formatBRL(bankroll.unitValue)}
-          </p>
+          <p className="mt-3 text-2xl font-bold text-zinc-50 tabular-nums">{formatBRL(unitValue)}</p>
           <div className="mt-2 flex items-center justify-between text-xs text-zinc-400 tabular-nums">
             <span>Volume: {formatUnits(metrics.totalUnitsStaked)}</span>
-            <span className="text-amber-400">
-              {metrics.pendingCount} pendente
+            <span className={metrics.pendingCount > 0 ? "text-amber-400" : undefined}>
+              {metrics.pendingCount} {metrics.pendingCount === 1 ? "pendente" : "pendentes"}
             </span>
           </div>
         </div>
       </section>
 
-      {/* Listagem de Bilhetes Recentes */}
-      <section className="rounded-2xl border border-zinc-800 bg-zinc-900/80 overflow-hidden">
-        <div className="flex flex-col gap-4 border-b border-zinc-800 p-5 sm:flex-row sm:items-center sm:justify-between">
+      {/* Bilhetes */}
+      <section className="overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-900/80">
+        <div className="flex flex-col gap-3 border-b border-zinc-800 p-5 lg:flex-row lg:items-center lg:justify-between">
           <div>
-            <h2 className="text-lg font-semibold text-zinc-50">
-              Bilhetes Recentes
-            </h2>
-            <p className="text-xs text-zinc-400">
-              Classificação automática em Simples, Dupla, Tripla, Múltipla e
-              Criar Aposta.
+            <h2 className="text-lg font-semibold text-zinc-50">Bilhetes</h2>
+            <p className="text-xs text-zinc-400 tabular-nums">
+              {hasBets
+                ? `${filteredBets.length} de ${bets.length} bilhetes • toque em “seleções” para ver cada perna.`
+                : "Classificação automática em Simples, Dupla, Tripla, Múltipla e Criar Aposta."}
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-zinc-800 bg-zinc-950 p-1">
-            <SlidersHorizontal className="h-3.5 w-3.5 text-zinc-500 mx-1.5 hidden sm:block" />
-            {(Object.keys(BET_TYPE_LABELS) as Array<BetType | "ALL">).map(
-              (typeKey) => (
-                <button
-                  key={typeKey}
-                  type="button"
-                  onClick={() => setSelectedType(typeKey)}
-                  className={cn(
-                    "rounded-lg px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer",
-                    selectedType === typeKey
-                      ? "bg-emerald-500 text-zinc-950 font-semibold"
-                      : "text-zinc-400 hover:text-zinc-100"
-                  )}
-                >
-                  {BET_TYPE_LABELS[typeKey]}
-                </button>
-              )
-            )}
+          {hasBets && (
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+              <div className="flex rounded-xl border border-zinc-800 bg-zinc-950 p-1">
+                {STATUS_FILTERS.map((opt) => (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    onClick={() => setStatusFilter(opt.value)}
+                    className={cn(
+                      "flex-1 rounded-lg px-3 py-1 text-xs font-medium transition-colors cursor-pointer",
+                      statusFilter === opt.value
+                        ? "bg-emerald-500 font-semibold text-zinc-950"
+                        : "text-zinc-400 hover:text-zinc-100"
+                    )}
+                  >
+                    {opt.label}
+                    {opt.value === "PENDING" && metrics.pendingCount > 0 && (
+                      <span className="ml-1 tabular-nums">({metrics.pendingCount})</span>
+                    )}
+                  </button>
+                ))}
+              </div>
+              <select
+                aria-label="Filtrar por tipo de bilhete"
+                value={selectedType}
+                onChange={(e) => setSelectedType(e.target.value as BetType | "ALL")}
+                className="rounded-xl border border-zinc-800 bg-zinc-950 px-3 py-2 text-xs font-medium text-zinc-100 focus:border-emerald-500 focus:outline-none cursor-pointer"
+              >
+                {(Object.keys(BET_TYPE_LABELS) as Array<BetType | "ALL">).map((typeKey) => (
+                  <option key={typeKey} value={typeKey}>
+                    {BET_TYPE_LABELS[typeKey]}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+        </div>
+
+        {!hasBets ? (
+          <div className="flex flex-col items-center gap-4 px-6 py-14 text-center">
+            <div className="rounded-2xl border border-emerald-500/30 bg-emerald-500/10 p-3 text-emerald-400">
+              <Ticket className="h-6 w-6" />
+            </div>
+            <div className="max-w-md space-y-1">
+              <p className="text-base font-semibold text-zinc-100">Registre seu primeiro bilhete</p>
+              <p className="text-sm text-zinc-400">
+                Cadastre cada seleção (jogo, mercado, linha e odd). Depois é só liquidar perna a perna: o painel
+                atualiza saldo, ROI, unidades e o Raio-X sozinho.
+              </p>
+            </div>
+            <div className="flex flex-col gap-2 sm:flex-row">
+              <button
+                type="button"
+                onClick={() => setNewBetOpen(true)}
+                disabled={!bankroll.id}
+                className="inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-500 px-4 py-2.5 text-sm font-semibold text-zinc-950 transition-colors hover:bg-emerald-400 disabled:opacity-50 cursor-pointer"
+              >
+                <Plus className="h-4 w-4" />
+                Nova Aposta
+              </button>
+              <button
+                type="button"
+                onClick={() => setBankrollOpen(true)}
+                disabled={!bankroll.id}
+                className="inline-flex items-center justify-center gap-2 rounded-xl border border-zinc-800 px-4 py-2.5 text-sm font-medium text-zinc-300 transition-colors hover:bg-zinc-800 disabled:opacity-50 cursor-pointer"
+              >
+                <Settings2 className="h-4 w-4" />
+                Ajustar saldo e unidade
+              </button>
+            </div>
           </div>
-        </div>
-
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs">
-            <thead className="border-b border-zinc-800 bg-zinc-950/60 text-[11px] uppercase tracking-wider text-zinc-500">
-              <tr>
-                <th className="px-5 py-3.5 font-semibold">Evento / Seleções</th>
-                <th className="px-4 py-3.5 font-semibold">Tipo</th>
-                <th className="px-4 py-3.5 font-semibold">Canal</th>
-                <th className="px-4 py-3.5 font-semibold text-right">Odd</th>
-                <th className="px-4 py-3.5 font-semibold text-right">Stake</th>
-                <th className="px-4 py-3.5 font-semibold text-right">
-                  Resultado
-                </th>
-                <th className="px-4 py-3.5 font-semibold text-center">Status</th>
-                <th className="px-5 py-3.5 font-semibold text-right">Ações</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-zinc-800/70">
-              {filteredBets.length === 0 ? (
-                <tr>
-                  <td
-                    colSpan={8}
-                    className="px-5 py-12 text-center text-sm text-zinc-500"
-                  >
-                    {bets.length === 0
-                      ? "Nenhuma aposta registrada ainda. Clique em Nova Aposta ou envie seu primeiro bilhete pelo WhatsApp ou Telegram usando seu código de vínculo."
-                      : "Nenhum bilhete deste tipo."}
-                  </td>
-                </tr>
-              ) : (
-              filteredBets.map((bet) => {
-                const primarySelection = bet.selections[0];
-                const extraCount = bet.selections.length - 1;
-
+        ) : filteredBets.length === 0 ? (
+          <div className="px-6 py-12 text-center text-sm text-zinc-500">
+            Nenhum bilhete com esses filtros.{" "}
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedType("ALL");
+                setStatusFilter("ALL");
+              }}
+              className="font-medium text-emerald-400 hover:underline cursor-pointer"
+            >
+              Limpar filtros
+            </button>
+          </div>
+        ) : (
+          <>
+            {/* Celular: cartões */}
+            <ul className="divide-y divide-zinc-800/70 md:hidden">
+              {filteredBets.map((bet) => {
+                const primary = bet.selections[0];
+                const isOpen = expanded.has(bet.id) || bet.selections.length === 1;
                 return (
-                  <tr
-                    key={bet.id}
-                    className="hover:bg-zinc-950/50 transition-colors"
-                  >
-                    <td className="px-5 py-4">
-                      <p className="font-semibold text-zinc-100">
-                        {primarySelection?.matchName ?? "Evento"}
-                      </p>
-                      <p className="mt-0.5 text-[11px] text-zinc-400">
-                        {primarySelection?.market}
-                        {extraCount > 0 && (
-                          <span className="ml-1.5 text-emerald-400 font-medium">
-                            +{extraCount}{" "}
-                            {extraCount === 1 ? "seleção" : "seleções"}
-                          </span>
-                        )}
-                      </p>
-                      <p className="mt-0.5 text-[10px] text-zinc-500">
-                        {bet.bookmaker ?? "Casa não informada"} •{" "}
-                        {new Date(bet.createdAt).toLocaleDateString("pt-BR", {
-                          day: "2-digit",
-                          month: "2-digit",
-                          hour: "2-digit",
-                          minute: "2-digit",
-                        })}
-                      </p>
-                    </td>
-
-                    <td className="px-4 py-4">
-                      <span className="rounded-md border border-zinc-700 bg-zinc-800/80 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-zinc-200">
-                        {BET_TYPE_LABELS[bet.type]}
-                      </span>
-                    </td>
-
-                    <td className="px-4 py-4">
-                      <SourceBadge bet={bet} />
-                    </td>
-
-                    <td className="px-4 py-4 text-right font-mono font-semibold text-zinc-100 tabular-nums">
-                      {formatOdd(bet.totalOdd)}
-                    </td>
-
-                    <td className="px-4 py-4 text-right tabular-nums">
-                      <p className="font-semibold text-zinc-100">
-                        {formatBRL(bet.stake)}
-                      </p>
-                      <p className="text-[11px] text-zinc-500">
-                        {formatUnits(bet.units)}
-                      </p>
-                    </td>
-
-                    <td className="px-4 py-4 text-right tabular-nums">
-                      {bet.status === "PENDING" ? (
-                        <div>
-                          <p className="font-medium text-zinc-400">
-                            Pot. {formatBRL(bet.potentialReturn)}
-                          </p>
-                          <p className="text-[11px] text-zinc-500">
-                            Aguardando
-                          </p>
-                        </div>
-                      ) : (
-                        <div>
-                          <p
-                            className={cn(
-                              "font-semibold",
-                              bet.profit > 0
-                                ? "text-emerald-400"
-                                : bet.profit < 0
-                                ? "text-red-400"
-                                : "text-zinc-300"
-                            )}
-                          >
-                            {formatBRL(bet.profit, { showSign: true })}
-                          </p>
-                          <p className="text-[11px] text-zinc-500">
-                            {formatUnits(
-                              bet.profit / bankroll.unitValue,
-                              { showSign: true }
-                            )}
-                          </p>
-                        </div>
-                      )}
-                    </td>
-
-                    <td className="px-4 py-4 text-center">
+                  <li key={bet.id} className="space-y-3 p-4">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-semibold text-zinc-100">
+                          {primary?.matchName ?? "Evento"}
+                        </p>
+                        <p className="mt-0.5 text-[11px] text-zinc-500">
+                          {BET_TYPE_LABELS[bet.type]} • {bet.bookmaker ?? "Casa não informada"} •{" "}
+                          {formatBetDate(bet.createdAt)}
+                        </p>
+                      </div>
                       <StatusPill status={bet.status} />
-                    </td>
+                    </div>
 
-                    <td className="px-5 py-4 text-right">
-                      {bet.status === "PENDING" ? (
-                        <button
-                          type="button"
-                          onClick={() => setSettlingId(bet.id)}
-                          className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5 text-[11px] font-semibold text-amber-400 transition-colors hover:bg-amber-500/20 cursor-pointer"
-                        >
-                          <Gavel className="h-3.5 w-3.5" />
-                          Liquidar
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => setSettlingId(bet.id)}
-                          className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-800 px-2.5 py-1.5 text-[11px] font-medium text-zinc-400 transition-colors hover:text-zinc-100 cursor-pointer"
-                        >
-                          <PencilLine className="h-3.5 w-3.5" />
-                          Corrigir
-                        </button>
-                      )}
-                    </td>
-                  </tr>
+                    <div className="grid grid-cols-3 gap-2 rounded-xl border border-zinc-800 bg-zinc-950/50 p-2.5 text-xs tabular-nums">
+                      <div>
+                        <p className="text-[10px] uppercase tracking-wider text-zinc-500">Odd</p>
+                        <p className="font-mono font-semibold text-zinc-100">{formatOdd(bet.totalOdd)}</p>
+                      </div>
+                      <div>
+                        <p className="text-[10px] uppercase tracking-wider text-zinc-500">Stake</p>
+                        <p className="font-semibold text-zinc-100">{formatBRL(bet.stake)}</p>
+                        <p className="text-[11px] text-zinc-500">{formatUnits(bet.units)}</p>
+                      </div>
+                      <div className="text-right">
+                        <p className="text-[10px] uppercase tracking-wider text-zinc-500">Resultado</p>
+                        <ResultCell bet={bet} unitValue={unitValue} />
+                      </div>
+                    </div>
+
+                    {bet.selections.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => toggleExpanded(bet.id)}
+                        className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-400 cursor-pointer"
+                      >
+                        {bet.selections.length} seleções
+                        <ChevronDown className={cn("h-3.5 w-3.5 transition-transform", isOpen && "rotate-180")} />
+                      </button>
+                    )}
+                    {isOpen && <LegList selections={bet.selections} />}
+
+                    <BetActions
+                      bet={bet}
+                      onSettle={() => setSettlingId(bet.id)}
+                      onEdit={() => setEditingId(bet.id)}
+                    />
+                  </li>
                 );
-              })
-              )}
-            </tbody>
-          </table>
-        </div>
+              })}
+            </ul>
+
+            {/* Desktop: tabela */}
+            <div className="hidden overflow-x-auto md:block">
+              <table className="w-full text-left text-xs">
+                <thead className="border-b border-zinc-800 bg-zinc-950/60 text-[11px] uppercase tracking-wider text-zinc-500">
+                  <tr>
+                    <th className="px-5 py-3.5 font-semibold">Evento / Seleções</th>
+                    <th className="px-4 py-3.5 font-semibold">Tipo</th>
+                    <th className="hidden px-4 py-3.5 font-semibold lg:table-cell">Canal</th>
+                    <th className="px-4 py-3.5 text-right font-semibold">Odd</th>
+                    <th className="px-4 py-3.5 text-right font-semibold">Stake</th>
+                    <th className="px-4 py-3.5 text-right font-semibold">Resultado</th>
+                    <th className="px-4 py-3.5 text-center font-semibold">Status</th>
+                    <th className="px-5 py-3.5 text-right font-semibold">Ações</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-zinc-800/70">
+                  {filteredBets.map((bet) => {
+                    const primary = bet.selections[0];
+                    const extraCount = bet.selections.length - 1;
+                    const isOpen = expanded.has(bet.id);
+
+                    return (
+                      <Fragment key={bet.id}>
+                        <tr className="transition-colors hover:bg-zinc-950/50">
+                          <td className="px-5 py-4">
+                            <p className="font-semibold text-zinc-100">{primary?.matchName ?? "Evento"}</p>
+                            <p className="mt-0.5 text-[11px] text-zinc-400">
+                              {primary?.market}
+                              {extraCount > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={() => toggleExpanded(bet.id)}
+                                  className="ml-1.5 inline-flex items-center gap-0.5 font-medium text-emerald-400 hover:underline cursor-pointer"
+                                >
+                                  +{extraCount} {extraCount === 1 ? "seleção" : "seleções"}
+                                  <ChevronDown
+                                    className={cn("h-3 w-3 transition-transform", isOpen && "rotate-180")}
+                                  />
+                                </button>
+                              )}
+                            </p>
+                            <p className="mt-0.5 text-[10px] text-zinc-500">
+                              {bet.bookmaker ?? "Casa não informada"} • {formatBetDate(bet.createdAt)}
+                            </p>
+                          </td>
+
+                          <td className="px-4 py-4">
+                            <span className="whitespace-nowrap rounded-md border border-zinc-700 bg-zinc-800/80 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-zinc-200">
+                              {BET_TYPE_LABELS[bet.type]}
+                            </span>
+                          </td>
+
+                          <td className="hidden px-4 py-4 lg:table-cell">
+                            <SourceBadge bet={bet} />
+                          </td>
+
+                          <td className="px-4 py-4 text-right font-mono font-semibold text-zinc-100 tabular-nums">
+                            {formatOdd(bet.totalOdd)}
+                          </td>
+
+                          <td className="px-4 py-4 text-right tabular-nums">
+                            <p className="font-semibold text-zinc-100">{formatBRL(bet.stake)}</p>
+                            <p className="text-[11px] text-zinc-500">{formatUnits(bet.units)}</p>
+                          </td>
+
+                          <td className="px-4 py-4 text-right tabular-nums">
+                            <ResultCell bet={bet} unitValue={unitValue} />
+                          </td>
+
+                          <td className="px-4 py-4 text-center">
+                            <StatusPill status={bet.status} />
+                          </td>
+
+                          <td className="px-5 py-4 text-right">
+                            <BetActions
+                              bet={bet}
+                              onSettle={() => setSettlingId(bet.id)}
+                              onEdit={() => setEditingId(bet.id)}
+                            />
+                          </td>
+                        </tr>
+                        {isOpen && (
+                          <tr className="bg-zinc-950/40">
+                            <td colSpan={8} className="px-5 py-3">
+                              <LegList selections={bet.selections} />
+                            </td>
+                          </tr>
+                        )}
+                      </Fragment>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </>
+        )}
       </section>
 
-      <NewBetDialog
-        open={newBetOpen}
-        onClose={() => setNewBetOpen(false)}
-        bankroll={bankroll}
-      />
+      <NewBetDialog open={newBetOpen} onClose={() => setNewBetOpen(false)} bankroll={bankroll} />
+      {editingBet && (
+        <NewBetDialog
+          key={`edit-${editingBet.id}`}
+          open
+          bet={editingBet}
+          bankroll={bankroll}
+          onClose={() => setEditingId(null)}
+        />
+      )}
       {settlingBet && (
         <SettleBetDialog
           key={settlingBet.id}
@@ -518,6 +735,15 @@ export function DashboardOverview({
           onClose={() => setSettlingId(null)}
         />
       )}
+      {bankrollOpen && (
+        <BankrollDialog
+          open
+          bankroll={bankroll}
+          settledProfit={metrics.totalProfit}
+          onClose={() => setBankrollOpen(false)}
+        />
+      )}
     </div>
   );
 }
+

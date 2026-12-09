@@ -1,6 +1,60 @@
 # PROGRESS.md — Histórico de Entregas e Roadmap
 
-## Status Atual: PR #3 Concluído ✅
+> **Última atualização:** 08/12/2026
+
+## Status Atual: Etapa 1 (Site Redondo para Teste & Uso Real) entregue ✅ — em teste com dados reais
+
+### Roadmap (reorganizado em 08/12/2026, detalhes em `docs/PRD.md` seção 4)
+| Etapa | Escopo | Status |
+| --- | --- | --- |
+| **1** | Site redondo para teste e uso real: `/dashboard` e `/dashboard/analytics`, criar/editar/liquidar/excluir apostas e seleções, gestão de banca (`R$` e `u`), loading/erro/estado vazio | ✅ Entregue em 08/12/2026 (validar no uso diário) |
+| **2** | API esportiva externa (jogos, times, jogadores) com camada de cache | ⏳ Próxima |
+| **3** | Probabilidades baseadas no perfil do apostador (histórico + dados externos + filtros pessoais) | ⏳ |
+| **4** | Automação WhatsApp & Telegram (`n8n` + IA): texto, print, áudio e comandos rápidos | ⏳ Final / escala |
+
+---
+
+## Etapa 1 — Site Redondo para Teste & Uso Real ✅ (08/12/2026)
+**Status:** Concluída e validada com `npx prisma generate`, `tsc --noEmit`, `eslint` e `npm run build`.
+
+### Apostas: criar, editar, liquidar e excluir
+- **Editar bilhete** (novo): botão **Editar** em cada aposta reaproveita o `NewBetDialog` em modo edição (`PATCH /api/bets/[id]`). Altera stake, odds, odd total, casa, Criar Aposta e seleções (adicionar/remover/corrigir). O resultado já gravado de cada perna é preservado (exibido como selo na seleção) e os campos vindos de outros canais (`sport`, `league`, `homeTeam`, `awayTeam`) não se perdem. A odd total só aparece preenchida quando difere do produto das odds (odd turbinada / Criar Aposta).
+- `PATCH /api/bets/[id]`: bilhete com **Meio Green/Meio Red manual** (sem perna "meio") não é mais sobrescrito pelo cálculo das pernas ao editar; os valores são recalculados pela nova stake/odd. Cashout segue mantendo o retorno informado.
+- **Liquidar / Resultado**: o botão de bilhete liquidado virou "Resultado". A exclusão saiu do `window.confirm` e passou a ter confirmação dentro do próprio modal ("Manter" / "Excluir").
+- Toasts mais claros ("Aposta atualizada. Banca, unidades e Raio-X recalculados."), erro de rede amigável.
+
+### Gestão de banca (`R$` e `u`)
+- `PATCH /api/bankrolls/[id]` (novo): nome, saldo inicial e valor da unidade, com validações em português. Opção `recalculateUnits` recalcula `units` de todas as apostas da banca (`stake / unitValue`).
+- `BankrollDialog` (botão **Banca** e ícone da carteira no card de saldo): prévia do saldo atual em R$ e em u; ao mudar a unidade, pergunta se recalcula as unidades das apostas antigas (desmarcado por padrão, mantém a stake em u da época).
+
+### Métricas consistentes (`src/lib/metrics.ts`)
+- Regras únicas para painel e Raio-X: `selectionOutcome` (GREEN e ½ GREEN = acerto; RED e ½ RED = erro; VOID/pendente fora) e `ticketOutcome` (bilhete liquidado com lucro > 0 = acerto; VOID/pendente fora).
+- `computeBankrollMetrics`: saldo = inicial + lucro liquidado; **Em jogo** (stakes pendentes) e **Livre** (saldo − em jogo); ROI = lucro / stake liquidada **sem VOID** (neutro); unidades protegidas contra unidade 0.
+- Card "Winrate Real" virou **Acerto no Campo** com a taxa por bilhete ao lado (mesmos números do Raio-X). Lucro negativo agora aparece em vermelho.
+
+### Painel `/dashboard`
+- Filtro por status (**Todos / Pendentes (N) / Liquidados**) + tipo de bilhete em select; "Limpar filtros" quando nada bate.
+- Pernas expansíveis em cada bilhete ("+N seleções"), com o resultado de cada seleção.
+- **Celular**: lista em cartões (odd, stake, resultado, pernas e ações) no lugar da tabela de 8 colunas; coluna Canal só em telas largas.
+- Estado vazio orientativo com "Nova Aposta" e "Ajustar saldo e unidade".
+- Sidebar: cartão do bot passou a "Bot em breve" (o registro por chat é a Etapa 4) e o plano aparece em português (Teste/Ativo/Pendente/Cancelado).
+
+### Raio-X `/dashboard/analytics`
+- Estado vazio com chamada para registrar a primeira aposta.
+- Selos de seleção ½ BATEU / ½ ERROU e de bilhete ½ GREEN / ½ RED / VOID (antes apareciam como PENDENTE); tipo do bilhete em português.
+- Insight considera amostra pequena (< 10 seleções) e acerto no campo abaixo de 50%.
+
+### Loading e erro
+- `src/app/dashboard/loading.tsx` (esqueleto) e `src/app/dashboard/error.tsx` (mensagem amigável + "Tentar de novo" via `unstable_retry`, API do Next 16) para `/dashboard` e `/dashboard/analytics`.
+
+### Próximo passo exato
+1. Breno testa a Etapa 1 no dia a dia com dados reais (Supabase) e anota ajustes.
+2. **Etapa 2**: escolher o provedor de dados esportivos, modelar cache (tabelas de times/jogadores/jogos ou cache em memória com TTL) e ligar autocomplete no formulário de aposta.
+3. Pendências técnicas: seed a partir de `demo-data.ts` para demonstração; mover agregações (KPIs, Raio-X, MRR) para consultas no banco se o volume crescer; múltiplas bancas na interface.
+
+---
+
+## Histórico
 
 ### PR #1 — Fundação Completa, Landing Page & Raio-X Estatístico
 **Status:** Concluído e validado com `npx prisma generate` e `npm run build`.
@@ -84,9 +138,4 @@
 
 ---
 
-## Próximo Passo Exato: PR #4 🚀
-
-### PR #4 — Edição de Bilhete, Seed e Testes com Dados Reais
-1. Editar bilhete pelo painel (stake, odds, casa, seleções) via `PATCH /api/bets/[id]`, reaproveitando o `NewBetDialog`.
-2. Seed a partir de `demo-data.ts` e teste ponta a ponta do painel, Raio-X e CRM contra PostgreSQL com dados.
-3. Mover agregações (KPIs, Raio-X, MRR) para consultas no banco se o volume de apostas crescer.
+> O antigo "PR #4" (edição de bilhete, seed e testes com dados reais) foi absorvido pela Etapa 1 acima; seed e agregações no banco ficaram como pendências técnicas.

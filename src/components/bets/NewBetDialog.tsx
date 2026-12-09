@@ -3,17 +3,18 @@
 import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import type { MarketCategory } from "@prisma/client";
+import type { BetStatus, MarketCategory } from "@prisma/client";
 import { Layers, Loader2, Plus, Trash2, Wand2 } from "lucide-react";
 import { Modal, inputClass, labelClass } from "@/components/bets/Modal";
 import {
   BET_TYPE_LABELS,
   CATEGORY_LABELS,
   FORM_CATEGORIES,
+  STATUS_LABELS,
   parseDecimal,
   readApiError,
 } from "@/lib/bet-ui";
-import type { BankrollView } from "@/lib/view-types";
+import type { BankrollView, BetView, SelectionView } from "@/lib/view-types";
 import {
   calculateUnits,
   classifyBetType,
@@ -34,6 +35,10 @@ interface SelectionDraft {
   market: string;
   line: string;
   odd: string;
+  /** Resultado já gravado da perna (preservado ao editar o bilhete). */
+  status: BetStatus;
+  /** Campos vindos de outros canais que o formulário não edita, mas não pode perder. */
+  extra: Pick<SelectionView, "sport" | "league" | "homeTeam" | "awayTeam"> | null;
 }
 
 let draftCounter = 0;
@@ -48,7 +53,36 @@ function emptySelection(matchName = ""): SelectionDraft {
     market: "",
     line: "",
     odd: "",
+    status: "PENDING",
+    extra: null,
   };
+}
+
+const numberToInput = (value: number | null) => (value === null ? "" : String(value));
+
+function selectionFromView(sel: SelectionView): SelectionDraft {
+  draftCounter += 1;
+  return {
+    key: `sel-${draftCounter}`,
+    matchName: sel.matchName,
+    entityKind: sel.playerName ? "PLAYER" : "TEAM",
+    entityName: sel.playerName ?? sel.teamName ?? "",
+    marketCategory: sel.marketCategory,
+    market: sel.market,
+    line: numberToInput(sel.lineValue),
+    odd: numberToInput(sel.odd),
+    status: sel.status,
+    extra: { sport: sel.sport, league: sel.league, homeTeam: sel.homeTeam, awayTeam: sel.awayTeam },
+  };
+}
+
+/** Odd total só vira campo preenchido quando difere do produto das odds (odd turbinada / Criar Aposta). */
+function initialTotalOdd(bet: BetView): string {
+  if (bet.type === "CRIAR_APOSTA") return numberToInput(bet.totalOdd);
+  const odds = bet.selections.map((s) => s.odd);
+  if (odds.some((o) => o === null)) return numberToInput(bet.totalOdd);
+  const product = Math.round(odds.reduce<number>((acc, o) => acc * (o as number), 1) * 100) / 100;
+  return Math.abs(product - bet.totalOdd) < 0.005 ? "" : numberToInput(bet.totalOdd);
 }
 
 /** Descrição do mercado quando o usuário não escreve uma (ex.: "Escanteios 8.5 - Flamengo"). */
@@ -61,22 +95,33 @@ function autoMarket(sel: SelectionDraft): string {
   return text;
 }
 
+/**
+ * Formulário de bilhete: cria (`POST /api/bets`) ou, com `bet`, edita
+ * (`PATCH /api/bets/[id]`) mantendo o resultado já gravado de cada perna.
+ */
 export function NewBetDialog({
   open,
   onClose,
   bankroll,
+  bet,
 }: {
   open: boolean;
   onClose: () => void;
   bankroll: BankrollView;
+  bet?: BetView;
 }) {
   const router = useRouter();
-  const [selections, setSelections] = useState<SelectionDraft[]>(() => [emptySelection()]);
-  const [betBuilder, setBetBuilder] = useState(false);
-  const [builderMatch, setBuilderMatch] = useState("");
-  const [stake, setStake] = useState("");
-  const [totalOddInput, setTotalOddInput] = useState("");
-  const [bookmaker, setBookmaker] = useState("");
+  const isEdit = Boolean(bet);
+  const [selections, setSelections] = useState<SelectionDraft[]>(() =>
+    bet && bet.selections.length > 0 ? bet.selections.map(selectionFromView) : [emptySelection()]
+  );
+  const [betBuilder, setBetBuilder] = useState(bet?.type === "CRIAR_APOSTA");
+  const [builderMatch, setBuilderMatch] = useState(
+    bet?.type === "CRIAR_APOSTA" ? bet.selections[0]?.matchName ?? "" : ""
+  );
+  const [stake, setStake] = useState(bet ? bet.stake.toFixed(2).replace(".", ",") : "");
+  const [totalOddInput, setTotalOddInput] = useState(bet ? initialTotalOdd(bet) : "");
+  const [bookmaker, setBookmaker] = useState(bet?.bookmaker ?? "");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -117,7 +162,7 @@ export function NewBetDialog({
 
   function close() {
     if (submitting) return;
-    reset();
+    if (!isEdit) reset();
     onClose();
   }
 
@@ -171,41 +216,61 @@ export function NewBetDialog({
     setError(null);
     setSubmitting(true);
 
-    const payload = {
-      bankrollId: bankroll.id,
-      stake: summary.stake,
-      totalOdd: parseDecimal(totalOddInput) ?? undefined,
-      bookmaker: bookmaker.trim() || undefined,
-      isBetBuilder: isBuilder,
-      selections: selections.map((sel) => ({
-        matchName: (isBuilder ? builderMatch : sel.matchName).trim(),
-        teamName: sel.entityKind === "TEAM" ? sel.entityName.trim() || null : null,
-        playerName: sel.entityKind === "PLAYER" ? sel.entityName.trim() || null : null,
-        marketCategory: sel.marketCategory,
-        market: sel.market.trim() || autoMarket(sel),
-        lineValue: parseDecimal(sel.line),
-        odd: parseDecimal(sel.odd),
-      })),
-    };
+    const selectionsPayload = selections.map((sel) => ({
+      ...(sel.extra ?? {}),
+      matchName: (isBuilder ? builderMatch : sel.matchName).trim(),
+      teamName: sel.entityKind === "TEAM" ? sel.entityName.trim() || null : null,
+      playerName: sel.entityKind === "PLAYER" ? sel.entityName.trim() || null : null,
+      marketCategory: sel.marketCategory,
+      market: sel.market.trim() || autoMarket(sel),
+      lineValue: parseDecimal(sel.line),
+      odd: parseDecimal(sel.odd),
+      status: sel.status,
+    }));
+
+    const payload = isEdit
+      ? {
+          stake: summary.stake,
+          // Na edição a odd total é sempre enviada (a API manteria a antiga se omitida).
+          totalOdd: summary.totalOdd,
+          bookmaker: bookmaker.trim(),
+          isBetBuilder: isBuilder,
+          selections: selectionsPayload,
+        }
+      : {
+          bankrollId: bankroll.id,
+          stake: summary.stake,
+          totalOdd: parseDecimal(totalOddInput) ?? undefined,
+          bookmaker: bookmaker.trim() || undefined,
+          isBetBuilder: isBuilder,
+          selections: selectionsPayload,
+        };
 
     try {
-      const res = await fetch("/api/bets", {
-        method: "POST",
+      const res = await fetch(isEdit ? `/api/bets/${bet!.id}` : "/api/bets", {
+        method: isEdit ? "PATCH" : "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       });
       if (!res.ok) {
-        const message = await readApiError(res, "Não foi possível registrar a aposta.");
+        const message = await readApiError(
+          res,
+          isEdit ? "Não foi possível salvar as alterações." : "Não foi possível registrar a aposta."
+        );
         setError(message);
         toast.error(message);
         return;
       }
-      toast.success(`${BET_TYPE_LABELS[summary.type]} registrada na ${bankroll.name}.`);
-      reset();
+      toast.success(
+        isEdit
+          ? "Aposta atualizada. Banca, unidades e Raio-X recalculados."
+          : `${BET_TYPE_LABELS[summary.type]} registrada na ${bankroll.name}.`
+      );
+      if (!isEdit) reset();
       onClose();
       router.refresh();
     } catch {
-      setError("Falha de conexão. Tente novamente.");
+      setError("Falha de conexão. Verifique a internet e tente novamente.");
     } finally {
       setSubmitting(false);
     }
@@ -216,8 +281,12 @@ export function NewBetDialog({
       open={open}
       onClose={close}
       busy={submitting}
-      title="Nova Aposta"
-      description="Registre o bilhete com todas as seleções para alimentar o Raio-X."
+      title={isEdit ? "Editar aposta" : "Nova Aposta"}
+      description={
+        isEdit
+          ? "Corrija stake, odds, casa ou seleções. O resultado de cada perna é mantido; para mudá-lo use Liquidar/Corrigir."
+          : "Registre o bilhete com todas as seleções para alimentar o Raio-X."
+      }
       className="sm:max-w-3xl"
       footer={
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
@@ -269,7 +338,7 @@ export function NewBetDialog({
               className="inline-flex items-center gap-2 rounded-xl bg-emerald-500 px-4 py-2.5 text-sm font-semibold text-zinc-950 transition-colors hover:bg-emerald-400 disabled:opacity-60 cursor-pointer"
             >
               {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
-              Registrar aposta
+              {isEdit ? "Salvar alterações" : "Registrar aposta"}
             </button>
           </div>
         </div>
@@ -346,7 +415,23 @@ export function NewBetDialog({
               className="rounded-xl border border-zinc-800 bg-zinc-950/40 p-3"
             >
               <div className="mb-2 flex items-center justify-between">
-                <span className="text-xs font-semibold text-zinc-400">Seleção {i + 1}</span>
+                <span className="flex items-center gap-2 text-xs font-semibold text-zinc-400">
+                  Seleção {i + 1}
+                  {isEdit && sel.status !== "PENDING" && (
+                    <span
+                      className={cn(
+                        "rounded-full border px-2 py-0.5 text-[10px]",
+                        sel.status === "GREEN" || sel.status === "HALF_GREEN"
+                          ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-400"
+                          : sel.status === "RED" || sel.status === "HALF_RED"
+                            ? "border-red-500/30 bg-red-500/10 text-red-400"
+                            : "border-zinc-700 bg-zinc-800 text-zinc-300"
+                      )}
+                    >
+                      {STATUS_LABELS[sel.status]}
+                    </span>
+                  )}
+                </span>
                 {selections.length > 1 && (
                   <button
                     type="button"
