@@ -241,3 +241,77 @@ model BetSelection {
   @@index([normalizedPlayerName])
   @@index([marketCategory])
 }
+
+// ─── Dados Esportivos Externos (Etapa 2) ─────────────────────────────────────
+// Cache dos tiers gratuitos (API-Football 100 req/dia, BALLDONTLIE 5 req/min).
+
+enum SportType {
+  FOOTBALL
+  NBA
+}
+
+enum SportsProvider {
+  API_FOOTBALL
+  BALLDONTLIE
+  MOCK
+}
+
+enum SportsEventStatus {
+  SCHEDULED
+  LIVE
+  FINISHED
+}
+
+model SportsEventCache {
+  id                 String            @id @default(cuid())
+  sport              SportType
+  provider           SportsProvider
+  externalEventId    String
+  /// Dia do jogo no fuso de Brasília (YYYY-MM-DD), usado nos filtros por data.
+  eventDate          String
+  leagueName         String
+  homeTeam           String
+  awayTeam           String
+  normalizedHomeTeam String
+  normalizedAwayTeam String
+  startsAt           DateTime
+  status             SportsEventStatus @default(SCHEDULED)
+  homeScore          Int?
+  awayScore          Int?
+  /// Médias dos times no confronto (NormalizedTeamStats de cada lado).
+  rawStatsJson       Json?
+  /// Jogadores principais (NormalizedPlayerStat[]).
+  playersJson        Json?
+  expiresAt          DateTime
+  createdAt          DateTime          @default(now())
+  updatedAt          DateTime          @updatedAt
+
+  @@unique([provider, sport, externalEventId])
+  @@index([sport, eventDate])
+  @@index([normalizedHomeTeam])
+  @@index([normalizedAwayTeam])
+  @@index([expiresAt])
+}
+
+/// Marca quando a agenda de um esporte/dia foi sincronizada (evita refazer a chamada mesmo sem jogos).
+model SportsSyncState {
+  key        String         @id // ex.: "FOOTBALL:2026-12-08"
+  sport      SportType
+  eventDate  String
+  provider   SportsProvider
+  eventCount Int            @default(0)
+  lastError  String?
+  syncedAt   DateTime       @default(now())
+  expiresAt  DateTime
+}
+
+/// Contador de chamadas por provedor e dia (UTC) para nunca estourar a cota gratuita.
+model SportsApiUsage {
+  id        String         @id @default(cuid())
+  provider  SportsProvider
+  day       String // YYYY-MM-DD (UTC, mesmo reset da API-Football)
+  count     Int            @default(0)
+  updatedAt DateTime       @updatedAt
+
+  @@unique([provider, day])
+}

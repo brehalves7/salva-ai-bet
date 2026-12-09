@@ -1,16 +1,60 @@
 # PROGRESS.md — Histórico de Entregas e Roadmap
 
-> **Última atualização:** 08/12/2026
+> **Última atualização:** 08/12/2026 (Etapa 2)
 
-## Status Atual: Etapa 1 (Site Redondo para Teste & Uso Real) entregue ✅ — em teste com dados reais
+## Status Atual: Etapa 2 (APIs Esportivas Gratuitas + Cache) entregue ✅ — próximo: Etapa 3 (Motor de Probabilidades)
 
 ### Roadmap (reorganizado em 08/12/2026, detalhes em `docs/PRD.md` seção 4)
 | Etapa | Escopo | Status |
 | --- | --- | --- |
 | **1** | Site redondo para teste e uso real: `/dashboard` e `/dashboard/analytics`, criar/editar/liquidar/excluir apostas e seleções, gestão de banca (`R$` e `u`), loading/erro/estado vazio | ✅ Entregue em 08/12/2026 (validar no uso diário) |
-| **2** | API esportiva externa (jogos, times, jogadores) com camada de cache | ⏳ Próxima |
-| **3** | Probabilidades baseadas no perfil do apostador (histórico + dados externos + filtros pessoais) | ⏳ |
+| **2** | APIs esportivas gratuitas (API-Football + BALLDONTLIE) com cache no PostgreSQL, agenda no modal e Radar de Jogos | ✅ Entregue em 08/12/2026 |
+| **3** | Motor de probabilidades baseado no perfil e nos filtros do apostador (histórico + dados externos) | ⏳ Próxima |
 | **4** | Automação WhatsApp & Telegram (`n8n` + IA): texto, print, áudio e comandos rápidos | ⏳ Final / escala |
+
+---
+
+## Etapa 2 — APIs Esportivas Gratuitas (Futebol & NBA) + Cache Inteligente ✅ (08/12/2026)
+**Status:** Concluída e validada com `npx prisma generate`, `npx prisma db push` (Supabase), `tsc --noEmit`, `eslint` e `npm run build`. Service testado contra o Supabase em modo demonstração (1ª leitura grava o cache; a seguinte sai do banco) e adaptadores testados com respostas simuladas no formato das APIs. **Ainda não testado com chaves reais** (o `.env` não tem `API_FOOTBALL_KEY` nem `BALLDONTLIE_API_KEY`).
+
+### Regra de custo
+Só planos 100% gratuitos: API-Football/API-Sports (100 req/dia, reset 00:00 UTC = 21h de Brasília) e BALLDONTLIE (5 req/min; Teams, Players, Games). Nenhum endpoint pago é chamado.
+
+### Schema (`prisma/schema.prisma`)
+- Enums `SportType` (`FOOTBALL`, `NBA`), `SportsProvider` (`API_FOOTBALL`, `BALLDONTLIE`, `MOCK`), `SportsEventStatus` (`SCHEDULED`, `LIVE`, `FINISHED`).
+- `SportsEventCache`: campos pedidos + `eventDate` (dia em Brasília, usado no filtro por data). Único por `(provider, sport, externalEventId)`. `rawStatsJson` = `{ stats: { home, away, note, fetchedAt }, providerMeta }` (ids de time/liga/temporada para enriquecer depois); `playersJson` = `NormalizedPlayerStat[]` (`null` = elenco ainda não buscado).
+- `SportsSyncState` (marca a sincronização de cada esporte/dia, mesmo sem jogos) e `SportsApiUsage` (contador diário por provedor). Ambos extras ao pedido, necessários para o controle de cota.
+
+### Provedores (`src/lib/sports-providers/`)
+- `types.ts`: `SportsDataProvider`, `NormalizedMatch`, `NormalizedTeamStats` (gols, escanteios pró/contra, cartões, chutes, pontos, rebotes, assistências, bolas de 3, forma), `NormalizedPlayerStat` (status de disponibilidade + médias), `ProviderLimitError`.
+- `api-football.adapter.ts`: `/fixtures?date` (1 req traz o dia todo, filtrado para as ligas acompanhadas, configuráveis por `API_FOOTBALL_LEAGUES`), `/teams/statistics` (gols e cartões por jogo, forma), `/injuries?fixture` e `/players/squads` só ao abrir o jogo. Lê `errors` do corpo e o header `x-ratelimit-requests-remaining`.
+- `balldontlie.adapter.ts`: `/v1/games?dates[]` (rodada), `/v1/games?start_date&end_date` (1–2 req para médias de pontos feitos/sofridos e forma dos últimos 14 dias de todos os times) e `/v1/players?team_ids[]` no detalhe.
+- `fallback.adapter.ts`: agenda determinística por data (Brasileirão, Premier League, La Liga, NBA) com médias completas e jogadores de nomes fictícios (para não atribuir números falsos a pessoas reais). Sai como `MOCK` e aparece com selo DEMO.
+- `service.ts`: `listMatches` e `getMatchDetail`.
+  - TTL de 10h (`SPORTS_CACHE_TTL_HOURS`, limitado a 8–12h); dia passado com tudo encerrado fica 7 dias; demonstração 1h.
+  - API-Football: reserva de 5 req/dia, teto de 7 req por sincronização (agenda + médias de até 3 jogos priorizados por liga) e 5 por detalhe; contador em `SportsApiUsage` ajustado pelo header do provedor.
+  - BALLDONTLIE: janela deslizante de 5 req/min em memória; 429 vira `ProviderLimitError`.
+  - `forceRefresh` só se a última sincronização tiver mais de 30 min. Uma nova sincronização reaproveita médias/elencos já pagos.
+  - Falha ou cota esgotada: mantém o cache real antigo (+1h e aviso); sem cache, cai no modo demonstração. Lock por chave evita sincronizações duplicadas simultâneas. Limpa jogos com mais de 30 dias.
+
+### Endpoints (sessão obrigatória via `requireApiUser`)
+- `GET /api/sports/matches?sport=FOOTBALL|NBA|ALL&date=AAAA-MM-DD&search=&refresh=1`: datas até 7 dias antes/depois de hoje; devolve `matches` e `sources` (provedor, demo ou real, horário da sincronização, cota usada e aviso).
+- `GET /api/sports/matches/[id]`: médias dos times + jogadores; na primeira abertura busca elenco no provedor (sob teto de cota) e grava no cache.
+
+### UI
+- **Modal Nova Aposta**: botão **Agenda** ao lado do campo Jogo (em cada seleção e no jogo do Criar Aposta) abre "Puxar jogo da agenda" (Futebol/NBA, Ontem/Hoje/Amanhã/+2, busca). Escolher preenche `matchName` e grava `sport` (Futebol/Basquete), `league`, `homeTeam` e `awayTeam` na seleção. O campo Time sugere os dois times; em Jogador (ou categoria Jogadores) sugere o elenco do jogo (`datalist`, sem travar a digitação). Editar o jogo à mão desfaz o vínculo.
+- **Radar de Jogos** (`/dashboard/radar`, item novo na sidebar): navegação por dia, filtro Todos/Futebol/NBA, busca, jogos agrupados por liga com placar/status, tabela de médias Casa x Fora (linhas indisponíveis no free ficam ocultas, melhor lado em verde), forma recente (V/E/D), destaques de jogadores, lista de elenco com lesionados/dúvidas e botão Atualizar. Selo por esporte: "dados reais em cache" (verde) ou "modo demonstração" (âmbar), com cota usada.
+- `src/lib/sports-ui.ts`: rótulos, formatação de horário (Brasília) e cache do detalhe no navegador.
+
+### Limitações conhecidas do plano gratuito
+- Futebol: sem escanteios e chutes por time (custariam 1 req por jogo) e sem médias individuais de jogadores; médias de times só para os jogos priorizados de cada sincronização ou quando o jogo é aberto. Se o free não cobrir a temporada atual em `/teams/statistics`, o jogo fica só com a agenda e uma observação.
+- NBA: sem rebotes/assistências/bolas de 3, lesões e médias por jogador (endpoints pagos). `/v1/players?team_ids[]` pode incluir ex-jogadores do time (o free não tem `players/active`).
+- Placar ao vivo atualiza só a cada sincronização (cache de 8–12h, pensado para pré-jogo).
+
+### Próximo passo exato (Etapa 3 — Motor de Probabilidades Baseado no Perfil & Filtros do Apostador)
+1. Breno cria as contas gratuitas, coloca `API_FOOTBALL_KEY` e `BALLDONTLIE_API_KEY` no `.env` e confere o Radar com dados reais (selo verde).
+2. Modelar filtros pessoais (mercados, linhas e times preferidos; mais/menos escanteios, gols, cartões, pontos) salvos por usuário.
+3. Cruzar `BetSelection` (histórico do usuário, por `normalizedTeamName`/`normalizedPlayerName`/`marketCategory`/`lineValue`) com as médias de `SportsEventCache` e exibir no Radar e no Raio-X a probabilidade "no seu histórico vs. média externa".
 
 ---
 

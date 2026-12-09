@@ -4,6 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
+  CalendarDays,
   LayoutDashboard,
   Radar,
   Users,
@@ -48,6 +49,12 @@ const navItems = [
     label: "Raio-X & Probabilidades",
     description: "No campo vs. financeiro",
     icon: Radar,
+  },
+  {
+    href: "/dashboard/radar",
+    label: "Radar de Jogos",
+    description: "Futebol e NBA do dia",
+    icon: CalendarDays,
   },
   {
     href: "/admin/crm",

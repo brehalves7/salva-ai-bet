@@ -1,6 +1,6 @@
 # PRD — Salva Aí Bet (SaaS de Gestão de Banca & Raio-X Estatístico)
 
-> **Última revisão:** 08/12/2026 — roadmap reorganizado: primeiro o site redondo para teste e uso real; WhatsApp/Telegram ficam para o final (ver seção 4).
+> **Última revisão:** 08/12/2026 — Etapa 2 (APIs esportivas gratuitas + cache) concluída; próximo passo é a Etapa 3 (ver seção 4).
 
 ## 1. Visão Geral do Produto
 
@@ -49,7 +49,15 @@ Além da gestão financeira tradicional, o Salva Aí Bet oferece o **Raio-X & Pr
   - Filtros interativos por Time/Jogador, Categoria de Mercado, período, faixa de odd e linha (`lineValue`).
   - Tabela detalhada exibindo `Evento`, `Mercado/Linha`, `Categoria`, `Odd`, `Status Seleção` (`BATEU ✓` / `ERROU ✗`) e `Status Bilhete` (`GREEN ✓` / `RED ✗` com motivo quando aplicável).
 
-### 2.5 CRM SaaS Admin (`/admin/crm`)
+### 2.5 Dados Esportivos Externos & Radar de Jogos (`/dashboard/radar`)
+- **Somente planos gratuitos:** API-Football/API-Sports (futebol, 100 req/dia) e BALLDONTLIE (NBA, 5 req/min, endpoints Teams/Players/Games). Nada de endpoints pagos.
+- **Provedores desacoplados** (`src/lib/sports-providers/`): interface `SportsDataProvider` com adaptadores `ApiFootballAdapter`, `BallDontLieAdapter` e `FallbackAdapter` (modo demonstração, `provider = MOCK`, selo DEMO) quando a chave falta ou a cota acaba.
+- **Cache no PostgreSQL:** `SportsEventCache` (jogo + `rawStatsJson` com médias dos times + `playersJson`), `SportsSyncState` (agenda de cada esporte/dia sincronizada 1x por TTL de 8–12h) e `SportsApiUsage` (contador diário de requisições por provedor).
+- **Proteção de cota:** reserva diária e teto por sincronização/detalhe na API-Football; janela de 5 req/min na BALLDONTLIE; `forceRefresh` só após 30 min; erro ou cota esgotada mantêm o cache antigo.
+- **Limitações honestas do free:** futebol sem escanteios/chutes por time (exigiriam 1 req por jogo) e elenco sem médias individuais; NBA com médias de pontos calculadas dos jogos dos últimos 14 dias, sem rebotes/assistências/lesões (planos pagos). Campos indisponíveis ficam `null` e são ocultados na UI.
+- **Uso no produto:** autocompletar "Puxar jogo da agenda" no modal de aposta (jogo, liga, times e sugestão de jogadores) e Radar de Jogos com médias e destaques — base dos filtros personalizados da Etapa 3.
+
+### 2.6 CRM SaaS Admin (`/admin/crm`)
 - Controle de ciclo de vida da assinatura (`PlanStatus`): `TRIAL` (7 dias gratuitos na criação da conta), `ACTIVE`, `PAST_DUE`, `CANCELED`.
 - Alertas automáticos de **inatividade** para assinantes com **+5 dias sem registrar apostas** (`lastInteractionAt`).
 - Métricas executivas de **MRR**, usuários em Trial, assinantes Ativos e inadimplência.
@@ -71,19 +79,20 @@ Além da gestão financeira tradicional, o Salva Aí Bet oferece o **Raio-X & Pr
 
 A ordem abaixo prioriza ter o **site web redondo para uso diário com dados reais** antes de qualquer automação. O registro via WhatsApp/Telegram (seção 2.2) continua no escopo do produto, mas passa a ser a **última etapa**.
 
-### Etapa 1 — Site Redondo para Teste & Uso Real (08/12/2026 — Prioridade Atual)
+### Etapa 1 — Site Redondo para Teste & Uso Real ✅ (08/12/2026)
 - Polimento do `/dashboard` e `/dashboard/analytics` (Raio-X).
 - Usabilidade completa de cadastro, **edição**, liquidação e exclusão de apostas e seleções: *Criar Aposta*, *Cashout*, *Void*, *Meio Green/Red* e liquidação perna a perna.
 - Gestão de banca: saldo inicial, valor da unidade (`R$` e `u`), saldo atual e valor em jogo.
 - Feedback visual claro: loading, erro e estados vazios orientativos; validações com mensagens amigáveis; responsividade no celular.
 - KPIs consistentes entre painel e Raio-X (ROI, unidades, taxa no campo vs. bilhete).
 
-### Etapa 2 — API Esportiva Externa (Jogadores & Times) com Cache
-- Integração com provedor externo de dados de jogos, ligas, times e jogadores.
-- Camada de cache (banco/memória) para respeitar limites e custo do provedor.
-- Autocomplete de jogos/times/jogadores no cadastro, reduzindo variação de grafia além do `normalizeEntityName()`.
+### Etapa 2 — APIs Esportivas Gratuitas (Futebol & NBA) com Cache ✅ (concluída em 08/12/2026)
+- API-Football (free, 100 req/dia) e BALLDONTLIE (free, 5 req/min) atrás da interface `SportsDataProvider`, com modo demonstração como fallback.
+- Cache no PostgreSQL (`SportsEventCache`, `SportsSyncState`, `SportsApiUsage`) com TTL de 8–12h e contador de cota.
+- `GET /api/sports/matches` e `GET /api/sports/matches/[id]` protegidos por sessão.
+- "Puxar jogo da agenda" no modal de Nova Aposta e aba **Radar de Jogos** (`/dashboard/radar`). Detalhes na seção 2.5.
 
-### Etapa 3 — Probabilidades Baseadas no Perfil do Apostador
+### Etapa 3 — Motor de Probabilidades Baseado no Perfil & Filtros do Apostador (Próximo passo)
 - Cruzamento dos dados externos com o histórico de `BetSelection` do usuário.
 - Filtros pessoais: mais/menos escanteios, gols, cartões, linhas e mercados preferidos.
 - Probabilidades contextualizadas ao perfil (ex.: "Over 8.5 escanteios do Flamengo em casa: 71% no seu histórico vs. 64% na média externa").

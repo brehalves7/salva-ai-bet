@@ -1,10 +1,10 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import type { BetStatus, MarketCategory } from "@prisma/client";
-import { Layers, Loader2, Plus, Trash2, Wand2 } from "lucide-react";
+import { CalendarSearch, Layers, Loader2, Plus, Trash2, Wand2 } from "lucide-react";
 import { Modal, inputClass, labelClass } from "@/components/bets/Modal";
 import {
   BET_TYPE_LABELS,
@@ -15,6 +15,8 @@ import {
   readApiError,
 } from "@/lib/bet-ui";
 import type { BankrollView, BetView, SelectionView } from "@/lib/view-types";
+import { MatchPicker } from "@/components/sports/MatchPicker";
+import { SELECTION_SPORT, fetchMatchDetail, type MatchSummary } from "@/lib/sports-ui";
 import {
   calculateUnits,
   classifyBetType,
@@ -25,6 +27,30 @@ import {
 } from "@/lib/utils";
 
 type EntityKind = "TEAM" | "PLAYER";
+
+/** Jogo puxado da agenda (Etapa 2): preenche esporte, liga e times da seleção. */
+interface PickedMatch {
+  eventId: string;
+  sport: string;
+  league: string;
+  homeTeam: string;
+  awayTeam: string;
+}
+
+function pickedFromMatch(m: MatchSummary): PickedMatch {
+  return {
+    eventId: m.id,
+    sport: SELECTION_SPORT[m.sport],
+    league: m.leagueName,
+    homeTeam: m.homeTeam,
+    awayTeam: m.awayTeam,
+  };
+}
+
+const pickedPayload = (p: PickedMatch | null) =>
+  p ? { sport: p.sport, league: p.league, homeTeam: p.homeTeam, awayTeam: p.awayTeam } : {};
+
+type PlayerOption = { name: string; team: string };
 
 interface SelectionDraft {
   key: string;
@@ -39,6 +65,8 @@ interface SelectionDraft {
   status: BetStatus;
   /** Campos vindos de outros canais que o formulário não edita, mas não pode perder. */
   extra: Pick<SelectionView, "sport" | "league" | "homeTeam" | "awayTeam"> | null;
+  /** Jogo escolhido na agenda; some se o usuário editar o nome do jogo à mão. */
+  picked: PickedMatch | null;
 }
 
 let draftCounter = 0;
@@ -55,6 +83,7 @@ function emptySelection(matchName = ""): SelectionDraft {
     odd: "",
     status: "PENDING",
     extra: null,
+    picked: null,
   };
 }
 
@@ -73,6 +102,7 @@ function selectionFromView(sel: SelectionView): SelectionDraft {
     odd: numberToInput(sel.odd),
     status: sel.status,
     extra: { sport: sel.sport, league: sel.league, homeTeam: sel.homeTeam, awayTeam: sel.awayTeam },
+    picked: null,
   };
 }
 
@@ -122,10 +152,76 @@ export function NewBetDialog({
   const [stake, setStake] = useState(bet ? bet.stake.toFixed(2).replace(".", ",") : "");
   const [totalOddInput, setTotalOddInput] = useState(bet ? initialTotalOdd(bet) : "");
   const [bookmaker, setBookmaker] = useState(bet?.bookmaker ?? "");
+  const [builderPicked, setBuilderPicked] = useState<PickedMatch | null>(null);
+  /** Chave da seleção com a agenda aberta ("builder" = jogo do Criar Aposta). */
+  const [pickerFor, setPickerFor] = useState<string | null>(null);
+  const [playersByEvent, setPlayersByEvent] = useState<Record<string, PlayerOption[]>>({});
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const isBuilder = betBuilder && selections.length >= 2;
+
+  const pickedFor = (sel: SelectionDraft) => (isBuilder ? builderPicked : sel.picked);
+
+  // Sugestões de jogadores: busca o elenco (cache do banco) dos jogos puxados da agenda
+  // quando alguma seleção desse jogo está em modo Jogador.
+  const neededEvents = useMemo(() => {
+    const ids = new Set<string>();
+    for (const sel of selections) {
+      const picked = isBuilder ? builderPicked : sel.picked;
+      if (picked && sel.entityKind === "PLAYER") ids.add(picked.eventId);
+    }
+    return [...ids].sort().join(",");
+  }, [selections, isBuilder, builderPicked]);
+
+  useEffect(() => {
+    if (!neededEvents) return;
+    let cancelled = false;
+    for (const id of neededEvents.split(",")) {
+      fetchMatchDetail(id)
+        .then((detail) => {
+          if (cancelled) return;
+          setPlayersByEvent((prev) =>
+            prev[id]
+              ? prev
+              : {
+                  ...prev,
+                  [id]: detail.players
+                    .filter((p) => p.status !== "INJURED")
+                    .map((p) => ({ name: p.name, team: p.team })),
+                }
+          );
+        })
+        .catch(() => {
+          // Sem sugestões: a digitação manual continua funcionando.
+        });
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [neededEvents]);
+
+  function suggestionsFor(sel: SelectionDraft): { value: string; label: string }[] {
+    const picked = pickedFor(sel);
+    if (!picked) return [];
+    if (sel.entityKind === "TEAM") {
+      return [picked.homeTeam, picked.awayTeam].map((t) => ({ value: t, label: t }));
+    }
+    return (playersByEvent[picked.eventId] ?? []).map((p) => ({ value: p.name, label: p.team }));
+  }
+
+  function applyMatch(key: string, match: MatchSummary) {
+    const picked = pickedFromMatch(match);
+    if (key === "builder") {
+      setBuilderMatch(match.matchName);
+      setBuilderPicked(picked);
+    } else {
+      setSelections((prev) =>
+        prev.map((s) => (s.key === key ? { ...s, matchName: match.matchName, picked } : s))
+      );
+    }
+    setPickerFor(null);
+  }
 
   const summary = useMemo(() => {
     const stakeValue = parseDecimal(stake);
@@ -154,6 +250,8 @@ export function NewBetDialog({
     setSelections([emptySelection()]);
     setBetBuilder(false);
     setBuilderMatch("");
+    setBuilderPicked(null);
+    setPickerFor(null);
     setStake("");
     setTotalOddInput("");
     setBookmaker("");
@@ -218,6 +316,7 @@ export function NewBetDialog({
 
     const selectionsPayload = selections.map((sel) => ({
       ...(sel.extra ?? {}),
+      ...pickedPayload(isBuilder ? builderPicked : sel.picked),
       matchName: (isBuilder ? builderMatch : sel.matchName).trim(),
       teamName: sel.entityKind === "TEAM" ? sel.entityName.trim() || null : null,
       playerName: sel.entityKind === "PLAYER" ? sel.entityName.trim() || null : null,
@@ -378,16 +477,29 @@ export function NewBetDialog({
 
         {isBuilder && (
           <div>
-            <label className={labelClass} htmlFor="builder-match">
-              Jogo
-            </label>
+            <div className="mb-1 flex items-center justify-between">
+              <label className={cn(labelClass, "mb-0")} htmlFor="builder-match">
+                Jogo
+              </label>
+              <AgendaButton
+                active={pickerFor === "builder"}
+                picked={Boolean(builderPicked)}
+                onClick={() => setPickerFor(pickerFor === "builder" ? null : "builder")}
+              />
+            </div>
             <input
               id="builder-match"
               className={inputClass}
               placeholder="Ex.: Flamengo x Palmeiras"
               value={builderMatch}
-              onChange={(e) => setBuilderMatch(e.target.value)}
+              onChange={(e) => {
+                setBuilderMatch(e.target.value);
+                setBuilderPicked(null);
+              }}
             />
+            {pickerFor === "builder" && (
+              <MatchPicker onPick={(m) => applyMatch("builder", m)} onClose={() => setPickerFor(null)} />
+            )}
           </div>
         )}
 
@@ -447,12 +559,30 @@ export function NewBetDialog({
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-6">
                 {!isBuilder && (
                   <div className="sm:col-span-3">
-                    <label className={labelClass}>Jogo</label>
+                    <div className="mb-1 flex items-center justify-between">
+                      <span className={cn(labelClass, "mb-0")}>Jogo</span>
+                      <AgendaButton
+                        active={pickerFor === sel.key}
+                        picked={Boolean(sel.picked)}
+                        onClick={() => setPickerFor(pickerFor === sel.key ? null : sel.key)}
+                      />
+                    </div>
                     <input
                       className={inputClass}
                       placeholder="Ex.: Flamengo x Palmeiras"
                       value={sel.matchName}
-                      onChange={(e) => updateSelection(sel.key, { matchName: e.target.value })}
+                      onChange={(e) =>
+                        updateSelection(sel.key, { matchName: e.target.value, picked: null })
+                      }
+                    />
+                  </div>
+                )}
+
+                {!isBuilder && pickerFor === sel.key && (
+                  <div className="sm:col-span-6 -mt-2">
+                    <MatchPicker
+                      onPick={(m) => applyMatch(sel.key, m)}
+                      onClose={() => setPickerFor(null)}
                     />
                   </div>
                 )}
@@ -482,10 +612,28 @@ export function NewBetDialog({
                   </div>
                   <input
                     className={inputClass}
-                    placeholder={sel.entityKind === "TEAM" ? "Ex.: Flamengo" : "Ex.: Pedro"}
+                    placeholder={
+                      pickedFor(sel)
+                        ? sel.entityKind === "TEAM"
+                          ? "Escolha um dos times do jogo"
+                          : "Comece a digitar o jogador"
+                        : sel.entityKind === "TEAM"
+                          ? "Ex.: Flamengo"
+                          : "Ex.: Pedro"
+                    }
+                    list={pickedFor(sel) ? `sugg-${sel.key}` : undefined}
                     value={sel.entityName}
                     onChange={(e) => updateSelection(sel.key, { entityName: e.target.value })}
                   />
+                  {pickedFor(sel) && (
+                    <datalist id={`sugg-${sel.key}`}>
+                      {suggestionsFor(sel).map((o) => (
+                        <option key={`${o.value}-${o.label}`} value={o.value}>
+                          {o.label}
+                        </option>
+                      ))}
+                    </datalist>
+                  )}
                 </div>
 
                 <div className="sm:col-span-2">
@@ -603,5 +751,32 @@ export function NewBetDialog({
         )}
       </form>
     </Modal>
+  );
+}
+
+function AgendaButton({
+  active,
+  picked,
+  onClick,
+}: {
+  active: boolean;
+  picked: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      title="Puxar jogo da agenda (Futebol / NBA)"
+      className={cn(
+        "inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] font-semibold transition-colors cursor-pointer",
+        active || picked
+          ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-400"
+          : "border-zinc-800 text-zinc-400 hover:border-emerald-500/30 hover:text-emerald-400"
+      )}
+    >
+      <CalendarSearch className="h-3 w-3" />
+      {picked ? "Da agenda" : "Agenda"}
+    </button>
   );
 }
