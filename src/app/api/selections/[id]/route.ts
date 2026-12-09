@@ -7,6 +7,7 @@ import {
   isSelectionStatus,
   recalculateBet,
 } from "@/lib/bets";
+import { parseJsonBody, selectionStatusBodySchema } from "@/lib/bet-input";
 
 /**
  * PATCH /api/selections/[id] — liquida uma seleção isolada.
@@ -25,8 +26,8 @@ export async function PATCH(req: NextRequest, ctx: RouteContext<"/api/selections
     });
     if (!selection) return jsonError("Seleção não encontrada.", 404);
 
-    const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
-    if (!body || !isSelectionStatus(body.status)) {
+    const body = await parseJsonBody(req, selectionStatusBodySchema);
+    if (!isSelectionStatus(body.status)) {
       throw new BetValidationError("Informe um status válido para a seleção.");
     }
     const status = body.status;

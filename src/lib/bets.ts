@@ -63,9 +63,15 @@ function optionalNumber(value: unknown, field: string): number | null {
   return n;
 }
 
+/** Teto de tamanho dos textos de seleção (evita gravar payloads gigantes no banco). */
+const MAX_SELECTION_TEXT = 160;
+
 function optionalString(value: unknown): string | null {
   if (typeof value !== "string") return null;
   const trimmed = value.trim();
+  if (trimmed.length > MAX_SELECTION_TEXT) {
+    throw new BetValidationError(`Texto muito longo (máx. ${MAX_SELECTION_TEXT} caracteres).`);
+  }
   return trimmed.length > 0 ? trimmed : null;
 }
 

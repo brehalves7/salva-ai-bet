@@ -120,10 +120,12 @@ export function classifyBetType(
  * Gera um código de vínculo legível no padrão SAB-XXXX.
  */
 export function generateLinkCode(): string {
+  // 32 símbolos: 256 é múltiplo de 32, então `byte % 32` não tem viés.
+  // Web Crypto (CSPRNG) em vez de Math.random: o código dá acesso ao bot.
   const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  const bytes = new Uint8Array(4);
+  globalThis.crypto.getRandomValues(bytes);
   let code = "";
-  for (let i = 0; i < 4; i++) {
-    code += alphabet.charAt(Math.floor(Math.random() * alphabet.length));
-  }
+  for (const byte of bytes) code += alphabet.charAt(byte % alphabet.length);
   return `SAB-${code}`;
 }

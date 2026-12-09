@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import {
   CalendarDays,
   LayoutDashboard,
@@ -18,6 +18,7 @@ import {
   X,
   ArrowUpRight,
   LogOut,
+  UserRound,
 } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
@@ -66,6 +67,12 @@ const navItems = [
     icon: Scale,
   },
   {
+    href: "/dashboard/conta",
+    label: "Minha Conta",
+    description: "Dados, privacidade e LGPD",
+    icon: UserRound,
+  },
+  {
     href: "/admin",
     label: "Super Admin",
     description: "Métricas, clientes e cota das APIs",
@@ -90,6 +97,7 @@ export function DashboardShell({
   isAdmin = false,
 }: DashboardShellProps) {
   const pathname = usePathname();
+  const router = useRouter();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [copied, setCopied] = useState(false);
 
@@ -107,9 +115,10 @@ export function DashboardShell({
   const handleSignOut = async () => {
     try {
       await authClient.signOut();
-      window.location.href = "/login";
-    } catch {
-      window.location.href = "/login";
+    } finally {
+      // refresh descarta o cache do App Router com dados da sessão anterior.
+      router.replace("/login");
+      router.refresh();
     }
   };
 

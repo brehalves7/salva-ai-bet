@@ -27,8 +27,11 @@ export function Footer() {
             <Link href="/dashboard/analytics" className="hover:text-zinc-100">
               Raio-X &amp; Probabilidades
             </Link>
-            <Link href="/admin/crm" className="hover:text-zinc-100">
-              CRM Admin
+            <Link href="/privacidade" className="hover:text-zinc-100">
+              Privacidade
+            </Link>
+            <Link href="/termos" className="hover:text-zinc-100">
+              Termos de Uso
             </Link>
             <Link href="/login" className="hover:text-zinc-100">
               Entrar

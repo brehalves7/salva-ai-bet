@@ -18,6 +18,7 @@ import {
   settlementToData,
   toNumber,
 } from "@/lib/bets";
+import { betBodySchema, parseJsonBody } from "@/lib/bet-input";
 import { normalizeEntityName } from "@/lib/normalize";
 import { calculateUnits, classifyBetType } from "@/lib/utils";
 import { ALL_BANKROLLS } from "@/lib/view-types";
@@ -64,7 +65,7 @@ export async function GET(req: NextRequest) {
       where.source = source as BetSource;
     }
     // "all" (ou ausente) = Todas as Bancas.
-    const bankrollId = q.get("bankrollId");
+    const bankrollId = q.get("bankrollId")?.slice(0, 64);
     if (bankrollId && bankrollId !== ALL_BANKROLLS) where.bankrollId = bankrollId;
 
     const from = parseDate(q.get("from"));
@@ -80,9 +81,9 @@ export async function GET(req: NextRequest) {
       selectionFilter.marketCategory = marketCategory as (typeof MARKET_CATEGORIES)[number];
     }
     const team = q.get("team");
-    if (team) selectionFilter.normalizedTeamName = normalizeEntityName(team);
+    if (team) selectionFilter.normalizedTeamName = normalizeEntityName(team.slice(0, 80));
     const player = q.get("player");
-    if (player) selectionFilter.normalizedPlayerName = normalizeEntityName(player);
+    if (player) selectionFilter.normalizedPlayerName = normalizeEntityName(player.slice(0, 80));
     if (Object.keys(selectionFilter).length > 0) {
       where.selections = { some: selectionFilter };
     }
@@ -122,8 +123,7 @@ export async function POST(req: NextRequest) {
   if (!hasActivePlan(user)) return inactivePlanResponse(user);
 
   try {
-    const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
-    if (!body) throw new BetValidationError("Body JSON inválido.");
+    const body = await parseJsonBody(req, betBodySchema);
 
     const stake = Number(body.stake);
     if (!Number.isFinite(stake) || stake <= 0) {

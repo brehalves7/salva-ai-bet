@@ -125,6 +125,18 @@ export default function RegisterPage() {
             />
           </div>
 
+          <p className="text-[11px] leading-relaxed text-zinc-500">
+            Ao criar a conta você declara ter 18 anos ou mais e concorda com os{" "}
+            <Link href="/termos" target="_blank" className="text-emerald-400 hover:text-emerald-300">
+              Termos de Uso
+            </Link>{" "}
+            e a{" "}
+            <Link href="/privacidade" target="_blank" className="text-emerald-400 hover:text-emerald-300">
+              Política de Privacidade
+            </Link>
+            .
+          </p>
+
           <button
             type="submit"
             disabled={loading}

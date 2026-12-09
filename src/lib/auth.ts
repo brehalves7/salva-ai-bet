@@ -2,6 +2,7 @@ import { betterAuth } from "better-auth";
 import { prismaAdapter } from "better-auth/adapters/prisma";
 import prisma from "@/lib/prisma";
 import { generateLinkCode } from "@/lib/utils";
+import { APIError } from "better-auth/api";
 import { isEnvAdminEmail } from "@/lib/admin";
 
 async function generateUniqueLinkCode(): Promise<string> {
@@ -60,13 +61,32 @@ export const auth = betterAuth({
         defaultValue: "TRIAL",
         input: false,
       },
+      // Gravados só pelo vínculo SAB-XXXX do bot (src/lib/n8n/identity.ts).
+      // Com `input: true` o cliente poderia, no cadastro ou em /update-user,
+      // gravar o telefone/Telegram de outra pessoa e receber os bilhetes dela.
       whatsappPhone: {
         type: "string",
         required: false,
+        input: false,
       },
       telegramId: {
         type: "string",
         required: false,
+        input: false,
+      },
+    },
+    // LGPD (art. 18, VI): o titular exclui a própria conta em /dashboard/conta,
+    // confirmando a senha. Bancas, bilhetes, seleções, perfil, sessões e logs
+    // caem junto pelo onDelete: Cascade do schema.
+    deleteUser: {
+      enabled: true,
+      beforeDelete: async (user) => {
+        const row = await prisma.user.findUnique({ where: { id: user.id }, select: { role: true } });
+        if (row?.role === "ADMIN" || isEnvAdminEmail(user.email)) {
+          throw new APIError("FORBIDDEN", {
+            message: "Contas de Super Admin não podem ser excluídas pelo painel.",
+          });
+        }
       },
     },
   },

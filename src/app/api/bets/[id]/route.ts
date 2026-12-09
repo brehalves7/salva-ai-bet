@@ -11,6 +11,7 @@ import {
   round2,
   settlementToData,
 } from "@/lib/bets";
+import { betBodySchema, parseJsonBody } from "@/lib/bet-input";
 import { calculateUnits, classifyBetType } from "@/lib/utils";
 
 async function findOwnedBet(id: string, userId: string) {
@@ -44,8 +45,7 @@ export async function PATCH(req: NextRequest, ctx: RouteContext<"/api/bets/[id]"
     const existing = await findOwnedBet(id, user.id);
     if (!existing) return jsonError("Aposta não encontrada.", 404);
 
-    const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
-    if (!body) throw new BetValidationError("Body JSON inválido.");
+    const body = await parseJsonBody(req, betBodySchema);
 
     const stake = body.stake !== undefined ? Number(body.stake) : existing.stake.toNumber();
     if (!Number.isFinite(stake) || stake <= 0) throw new BetValidationError("stake deve ser > 0.");

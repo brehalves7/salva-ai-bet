@@ -62,7 +62,12 @@ const profileSchema = z
 export async function GET(req: Request) {
   const session = await requireApiUser(req.headers);
   if (!session.ok) return session.response;
-  return NextResponse.json({ profile: await getBettingProfile(session.user.id) });
+  try {
+    return NextResponse.json({ profile: await getBettingProfile(session.user.id) });
+  } catch (error) {
+    console.error("[api/profile/betting GET] Error:", error);
+    return jsonError("Erro interno ao carregar o perfil.", 500);
+  }
 }
 
 /** PUT /api/profile/betting: cria ou atualiza o perfil (1:1 com o usuário). */
@@ -82,11 +87,15 @@ export async function PUT(req: Request) {
   }
 
   const data = parsed.data;
-  const row = await prisma.userBettingProfile.upsert({
-    where: { userId: session.user.id },
-    create: { userId: session.user.id, ...data },
-    update: data,
-  });
-
-  return NextResponse.json({ profile: toProfileView(row) });
+  try {
+    const row = await prisma.userBettingProfile.upsert({
+      where: { userId: session.user.id },
+      create: { userId: session.user.id, ...data },
+      update: data,
+    });
+    return NextResponse.json({ profile: toProfileView(row) });
+  } catch (error) {
+    console.error("[api/profile/betting PUT] Error:", error);
+    return jsonError("Erro interno ao salvar o perfil.", 500);
+  }
 }

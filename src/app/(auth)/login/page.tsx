@@ -31,7 +31,8 @@ export default function LoginPage() {
         // Volta para a rota protegida de origem (?next=), só caminhos internos.
         const next = new URLSearchParams(window.location.search).get("next");
         const safeNext =
-          next && next.startsWith("/") && !next.startsWith("//")
+          // Só caminho interno: bloqueia "//site" e "/\site" (o navegador trata como externo).
+          next && /^\/(?![/\\])/.test(next)
             ? next
             : "/dashboard";
         router.push(safeNext);

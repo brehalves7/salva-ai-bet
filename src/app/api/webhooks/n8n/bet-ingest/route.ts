@@ -1,4 +1,3 @@
-import { timingSafeEqual } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 import { hasActivePlan } from "@/lib/api-session";
@@ -15,8 +14,10 @@ import {
   type SenderInfo,
 } from "@/lib/n8n/identity";
 import { ingestBet } from "@/lib/n8n/ingest";
+import { clearLinkFailures, isLinkBlocked, registerLinkFailure } from "@/lib/n8n/link-throttle";
 import { ingestSchema, upgradeLegacyPayload } from "@/lib/n8n/payload";
 import { resolveBankroll } from "@/lib/n8n/tipster";
+import { secretMatches } from "@/lib/webhook-security";
 
 /**
  * POST /api/webhooks/n8n/bet-ingest — Etapa 4 (WhatsApp & Telegram via n8n + IA).
@@ -39,13 +40,6 @@ type Action =
 
 function respond(action: Action, reply: string, status: number, extra?: Record<string, unknown>) {
   return NextResponse.json({ ok: status < 400, action, reply, ...extra }, { status });
-}
-
-function secretMatches(received: string | null, expected: string | undefined): boolean {
-  if (!expected || !received) return false;
-  const a = Buffer.from(received);
-  const b = Buffer.from(expected);
-  return a.length === b.length && timingSafeEqual(a, b);
 }
 
 function panelUrl(): string {
@@ -110,14 +104,24 @@ export async function POST(req: NextRequest) {
 
     // ── Vínculo por código SAB-XXXX (primeiro contato ou troca de conta) ──
     if (linkCode && (command?.name === "LINK" || !user)) {
+      // Freio de força bruta: o código SAB-XXXX tem só 4 símbolos.
+      if (await isLinkBlocked(sender)) {
+        return respond(
+          "UNKNOWN_USER",
+          "Muitas tentativas de código erradas. Aguarde 1 hora e confira o código no menu lateral do painel.",
+          429
+        );
+      }
       const linked = await linkSenderToCode(sender, linkCode);
       if (!linked.ok) {
+        await registerLinkFailure(sender);
         return respond(
           "UNKNOWN_USER",
           `Não encontrei o código ${linkCode}. Confira no ${panelUrl()} (menu lateral) e mande *vincular SAB-XXXX*.`,
           404
         );
       }
+      await clearLinkFailures(sender);
       const where = body.channel === "TELEGRAM" ? "este Telegram" : "este WhatsApp";
       return respond(
         "LINKED",

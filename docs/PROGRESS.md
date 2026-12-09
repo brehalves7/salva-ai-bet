@@ -1,8 +1,8 @@
 # PROGRESS.md — Histórico de Entregas e Roadmap
 
-> **Última atualização:** 09/12/2026 (Etapa 4)
+> **Última atualização:** 09/12/2026 (Auditoria de Segurança & LGPD)
 
-## Status Atual: Etapa 4 (WhatsApp & Telegram via n8n) entregue no servidor ✅ — próximo: montar o fluxo no n8n (`docs/N8N_WORKFLOW.md`) e a Etapa 3D
+## Status Atual: Auditoria de Segurança & LGPD aplicada ✅ — próximo: preencher controlador/DPO em `src/lib/legal.ts`, definir `BETTER_AUTH_SECRET`, montar o fluxo no n8n (`docs/N8N_WORKFLOW.md`) e a Etapa 3D
 
 ### Roadmap (reorganizado em 08/12/2026, detalhes em `docs/PRD.md` seção 4)
 | Etapa | Escopo | Status |
@@ -11,6 +11,17 @@
 | **2** | APIs esportivas gratuitas (API-Football + BALLDONTLIE) com cache no PostgreSQL, agenda no modal e Radar de Jogos | ✅ Entregue em 08/12/2026 |
 | **3** | Motor de probabilidades baseado no perfil e nos filtros do apostador (histórico + dados externos) | 🟡 3A, 3B e 3C entregues em 09/12/2026 (perfil + aderência no Radar; múltiplas bancas + Auditoria de Tipsters; Painel Super Admin); 3D próxima |
 | **4** | Automação WhatsApp & Telegram (`n8n` + IA): texto, print, áudio e comandos rápidos | ✅ Webhook entregue em 09/12/2026 (fluxo n8n a montar) |
+
+---
+
+## Auditoria de Segurança & LGPD ✅ (09/12/2026)
+- **Dependências:** `next` 16.2.6 → 16.5.1 (+ `eslint-config-next`), `better-auth` 1.7.30 e transitivas via `npm audit fix` (havia RCE crítica no Next). Restante do `npm audit` listado no relatório da thread.
+- **Headers:** `next.config.ts` com CSP, `X-Frame-Options DENY`, `nosniff`, `Referrer-Policy`, `Permissions-Policy`, COOP, HSTS, sem `X-Powered-By`; `/api/*` com `Cache-Control: no-store`.
+- **Bot:** `whatsappPhone`/`telegramId` com `input: false` no Better Auth (o cliente não grava mais o número de outra pessoa); `SAB-XXXX` gerado com Web Crypto; freio de força bruta no `vincular` (5 erros/h por remetente, contador na tabela `Verification`, `src/lib/n8n/link-throttle.ts`); segredo comparado por SHA-256 + `timingSafeEqual` (`src/lib/webhook-security.ts`).
+- **Billing webhook:** Zod no payload, comparação de segredo em tempo constante, `metadata` do gateway guardado como texto de até 2 KB (antes era espalhado no `CrmLog`), resposta sem e-mail.
+- **Validação:** `src/lib/bet-input.ts` (Zod) em `POST/PATCH /api/bets`, `settle` e `selections` (`receiptUrl` só http/https, tamanhos máximos); textos de seleção limitados a 160 caracteres; `/api/profile/betting` com 500 genérico; `?next=` do login bloqueia `/\`.
+- **LGPD:** `/privacidade` e `/termos` (dados do controlador/DPO em `src/lib/legal.ts`, **a preencher**), aceite + 18 anos no cadastro, links no rodapé (saiu o link público do CRM Admin). `/dashboard/conta` (item "Minha Conta"): corrigir nome, exportar JSON (`GET /api/account/export`), desvincular WhatsApp/Telegram (`DELETE /api/account/channels`) e excluir conta com senha (`deleteUser` do Better Auth, cascade no schema; Super Admin bloqueado).
+- **Validação:** `prisma generate`, `tsc --noEmit`, `eslint` e `npm run build` ok.
 
 ---
 

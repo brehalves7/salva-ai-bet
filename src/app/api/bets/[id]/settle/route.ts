@@ -11,6 +11,7 @@ import {
   recalculateBet,
   settlementToData,
 } from "@/lib/bets";
+import { parseJsonBody, settleBodySchema } from "@/lib/bet-input";
 
 /**
  * PATCH /api/bets/[id]/settle — liquida o bilhete.
@@ -33,8 +34,7 @@ export async function PATCH(req: NextRequest, ctx: RouteContext<"/api/bets/[id]/
     });
     if (!bet) return jsonError("Aposta não encontrada.", 404);
 
-    const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
-    if (!body) throw new BetValidationError("Body JSON inválido.");
+    const body = await parseJsonBody(req, settleBodySchema);
 
     const updates: { id: string; status: BetStatus }[] = [];
     if (body.selections !== undefined) {
@@ -42,7 +42,7 @@ export async function PATCH(req: NextRequest, ctx: RouteContext<"/api/bets/[id]/
         throw new BetValidationError("selections deve ser uma lista de { id, status }.");
       }
       const ownIds = new Set(bet.selections.map((s) => s.id));
-      for (const raw of body.selections as Record<string, unknown>[]) {
+      for (const raw of body.selections) {
         if (typeof raw?.id !== "string" || !ownIds.has(raw.id)) {
           throw new BetValidationError(`Seleção ${String(raw?.id)} não pertence a esta aposta.`);
         }
