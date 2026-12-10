@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { jsonError, requireApiUser } from "@/lib/api-session";
+import { resolveRole } from "@/lib/admin";
 import { isSport, listMatches } from "@/lib/sports-providers/service";
 import { todayInBrazil } from "@/lib/sports-providers/types";
 import { withInsights } from "@/lib/analytics/profile-data";
@@ -36,8 +37,13 @@ export async function GET(req: NextRequest) {
     return jsonError(`Escolha uma data até ${MAX_DAYS_AWAY} dias antes ou depois de hoje.`, 400);
   }
 
+  // Agenda crua fica aberta (MatchPicker do registro de aposta no plano Free);
+  // aderência do Radar e refresh forçado da cota são recursos pagos.
+  const hasPaidAccess =
+    session.user.access.hasPaidAccess || (await resolveRole(session.user)) === "ADMIN";
+
   const search = params.get("search")?.trim().slice(0, 60) || undefined;
-  const forceRefresh = params.get("refresh") === "1";
+  const forceRefresh = hasPaidAccess && params.get("refresh") === "1";
   const onlyHighMatch = params.get("onlyHighMatch") === "true" || params.get("onlyHighMatch") === "1";
 
   try {
@@ -47,6 +53,7 @@ export async function GET(req: NextRequest) {
       search,
       forceRefresh,
     });
+    if (!hasPaidAccess) return NextResponse.json(result);
     return NextResponse.json(await withInsights(session.user.id, result, { onlyHighMatch }));
   } catch (err) {
     console.error("[api/sports/matches]", err);
