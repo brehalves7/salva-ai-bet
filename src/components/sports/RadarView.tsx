@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import {
+  BarChart3,
   ChevronLeft,
   ChevronRight,
   Database,
@@ -19,7 +20,7 @@ import {
 } from "lucide-react";
 import type { MatchDetail } from "@/lib/sports-providers/service";
 import type { MatchWithInsight, RadarResult } from "@/lib/analytics/profile-data";
-import { BADGE_LABELS, type AdherenceBadge } from "@/lib/analytics/profile-matcher";
+import { BADGE_LABELS, type AdherenceBadge, type MatchInsight } from "@/lib/analytics/profile-matcher";
 import type { BankrollView } from "@/lib/view-types";
 import { NewBetDialog } from "@/components/bets/NewBetDialog";
 import { BettingProfileForm } from "@/components/sports/BettingProfileForm";
@@ -398,7 +399,7 @@ function MatchCard({ match, onBet, canBet }: { match: MatchWithInsight; onBet: (
         <TeamName name={match.awayTeam} form={stats?.away?.form ?? null} align="right" />
       </div>
 
-      <InsightPanel match={match} />
+      <InsightPanel insight={match.insight} />
 
       {visibleRows.length > 0 ? (
         <table className="mt-4 w-full text-xs">
@@ -466,6 +467,14 @@ function MatchCard({ match, onBet, canBet }: { match: MatchWithInsight; onBet: (
             <span className="text-zinc-500 tabular-nums">({match.playerCount})</span>
           )}
         </button>
+        <div className="flex flex-wrap items-center gap-2">
+        <Link
+          href={`/dashboard/radar/${match.id}`}
+          className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 px-3 py-1.5 text-xs font-semibold text-zinc-200 transition-colors hover:border-emerald-500/50 hover:text-emerald-300"
+        >
+          <BarChart3 className="h-3.5 w-3.5" />
+          Ver Confronto
+        </Link>
         {match.status !== "FINISHED" && (
           <button
             type="button"
@@ -478,6 +487,7 @@ function MatchCard({ match, onBet, canBet }: { match: MatchWithInsight; onBet: (
             Apostar neste jogo
           </button>
         )}
+        </div>
       </div>
 
       {open && (
@@ -550,8 +560,7 @@ const SIGNAL_DOT = {
   caution: "bg-amber-400",
 } as const;
 
-function InsightPanel({ match }: { match: MatchWithInsight }) {
-  const { insight } = match;
+export function InsightPanel({ insight }: { insight: MatchInsight }) {
   const h = insight.history;
   return (
     <div className="mt-3 rounded-xl border border-zinc-800 bg-zinc-950/40 p-3">
@@ -612,7 +621,7 @@ function InsightPanel({ match }: { match: MatchWithInsight }) {
   );
 }
 
-function TeamName({ name, form, align }: { name: string; form: string | null; align: "left" | "right" }) {
+export function TeamName({ name, form, align }: { name: string; form: string | null; align: "left" | "right" }) {
   return (
     <div className={cn("min-w-0", align === "right" && "text-right")}>
       <p className="truncate text-sm font-semibold text-zinc-50">{name}</p>

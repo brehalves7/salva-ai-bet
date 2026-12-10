@@ -5,10 +5,13 @@ import type {
   BetType,
   MarketCategory,
   MediaType,
+  BillingCycle,
+  CatalogProductType,
   Plan,
-  PlanStatus,
   Role,
+  SubscriptionStatus,
 } from "@prisma/client";
+import type { AccessState } from "@/lib/billing/access";
 
 /**
  * Formatos serializáveis (sem Decimal/Date) que as telas recebem.
@@ -82,7 +85,8 @@ export interface SubscriberView {
   linkCode: string;
   whatsappPhone: string | null;
   telegramId: string | null;
-  planStatus: PlanStatus;
+  /** Estado efetivo de acesso (src/lib/billing/access.ts). */
+  accessState: AccessState;
   planName: string;
   mrrAmount: number;
   betsLast30d: number;
@@ -98,9 +102,15 @@ export interface AdminUserView {
   linkCode: string | null;
   role: Role;
   plan: Plan;
-  planStatus: PlanStatus;
-  /** Valor por ciclo (mensal no PRO, anual no ANNUAL). */
+  /** Status gravado, já com o bloqueio D+1 aplicado. */
+  subscriptionStatus: SubscriptionStatus;
+  accessState: AccessState;
+  billingCycle: BillingCycle | null;
+  /** Valor por ciclo (mensal no MONTHLY, anual no ANNUAL). */
   planPrice: number | null;
+  currentPeriodEnd: string | null;
+  blockedAt: string | null;
+  blockReason: string | null;
   /** Contribuição atual para o MRR (anual / 12). */
   mrrAmount: number;
   /** true quando o e-mail está em ADMIN_EMAIL (role não pode ser rebaixada). */
@@ -124,13 +134,39 @@ export interface AdminApiQuotaView {
 
 export interface AdminOverviewView {
   totalUsers: number;
+  /** PAID + ACTIVE em dia. */
   activeSubscribers: number;
+  /** Bloqueados por atraso (D+1 sem renovação). */
+  blockedOverdue: number;
+  /** Bloqueados manualmente pelo admin (ou pelo gateway). */
+  blockedManual: number;
+  /** Plano Free sem teste em andamento. */
+  freeUsers: number;
   trialUsers: number;
-  inactiveUsers: number;
+  canceledUsers: number;
+  /** Pagantes que vencem nos próximos 3 dias. */
+  expiringSoon: number;
   mrr: number;
   /** Quanto do MRR vem de planos anuais (já divididos por 12). */
   mrrFromAnnual: number;
   totalBets: number;
   apiQuota: AdminApiQuotaView[];
   generatedAt: string;
+}
+
+/** Produto da vitrine de Livros & Cursos (admin e /conteudos). */
+export interface CatalogProductView {
+  id: string;
+  title: string;
+  slug: string;
+  type: CatalogProductType;
+  subtitle: string | null;
+  description: string;
+  coverUrl: string | null;
+  price: number;
+  checkoutUrl: string | null;
+  includedInPaidPlan: boolean;
+  isPublished: boolean;
+  sortOrder: number;
+  createdAt: string;
 }

@@ -19,19 +19,19 @@ export function Navbar() {
           </div>
         </Link>
 
-        <nav className="hidden md:flex items-center gap-8 text-sm font-medium text-zinc-400">
-          <a
-            href="#como-funciona"
-            className="hover:text-zinc-50 transition-colors"
-          >
+        <nav className="hidden lg:flex items-center gap-6 text-sm font-medium text-zinc-400">
+          <Link href="/#como-funciona" className="hover:text-zinc-50 transition-colors">
             Como funciona
-          </a>
-          <a href="#recursos" className="hover:text-zinc-50 transition-colors">
+          </Link>
+          <Link href="/#recursos" className="hover:text-zinc-50 transition-colors">
             Raio-X & Recursos
-          </a>
-          <a href="#planos" className="hover:text-zinc-50 transition-colors">
+          </Link>
+          <Link href="/#planos" className="hover:text-zinc-50 transition-colors">
             Planos
-          </a>
+          </Link>
+          <Link href="/conteudos" className="hover:text-zinc-50 transition-colors">
+            Livros &amp; Cursos
+          </Link>
           <Link
             href="/dashboard/analytics"
             className="inline-flex items-center gap-1.5 text-emerald-400 hover:text-emerald-300 transition-colors"

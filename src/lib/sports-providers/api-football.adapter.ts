@@ -5,8 +5,11 @@ import {
   ProviderLimitError,
   emptyAverages,
   emptyTeamStats,
+  resultOf,
   round1,
   type MatchDetailsEnrichment,
+  type MatchHistoryRaw,
+  type TeamGame,
   type MatchStatus,
   type NormalizedMatch,
   type NormalizedPlayerStat,
@@ -303,4 +306,142 @@ export class ApiFootballAdapter implements SportsDataProvider {
     result.players = players;
     return result;
   }
+
+  /**
+   * Últimos jogos de cada time e confronto direto. Custo: 1 req por time + 1 de H2H.
+   * Se o plano gratuito recusar o parâmetro `last`, cai para a temporada do jogo
+   * (`/fixtures?team&season`), que também serve para achar o H2H sem gastar mais cota.
+   */
+  async getMatchHistory(match: NormalizedMatch, budget: ProviderBudget): Promise<MatchHistoryRaw> {
+    const homeId = asNumber(match.meta?.homeTeamId);
+    const awayId = asNumber(match.meta?.awayTeamId);
+    const season = asNumber(match.meta?.season);
+    const notes: string[] = [];
+    if (homeId === null || awayId === null) {
+      return { home: null, away: null, h2h: null, notes: ["Ids dos times ausentes no cache: histórico indisponível."] };
+    }
+    const before = match.startsAt.getTime();
+    let lastAllowed = true;
+    const seasonGames = new Map<number, FixtureRow[]>();
+
+    const teamGames = async (teamId: number): Promise<TeamGame[] | null> => {
+      if (budget.remaining < 1) return null;
+      let rows: FixtureRow[] | null = null;
+      if (lastAllowed) {
+        try {
+          rows = parseFixtures(await this.request("/fixtures", { team: teamId, last: HISTORY_GAMES }, budget));
+        } catch (err) {
+          if (err instanceof ProviderLimitError) throw err;
+          lastAllowed = false;
+        }
+      }
+      if (rows === null && season !== null && budget.remaining >= 1) {
+        try {
+          rows = parseFixtures(await this.request("/fixtures", { team: teamId, season }, budget));
+          seasonGames.set(teamId, rows);
+        } catch (err) {
+          if (err instanceof ProviderLimitError) throw err;
+          notes.push("Temporada fora do plano gratuito da API-Football: últimos jogos indisponíveis.");
+          return null;
+        }
+      }
+      if (!rows) return null;
+      return rows
+        .filter((r) => r.finished && r.startsAt < before)
+        .sort((a, b) => b.startsAt - a.startsAt)
+        .slice(0, HISTORY_GAMES)
+        .map((r) => toTeamGame(r, teamId));
+    };
+
+    const home = await teamGames(homeId);
+    const away = await teamGames(awayId);
+
+    let h2h: TeamGame[] | null = null;
+    const fromSeason = [...(seasonGames.get(homeId) ?? [])].filter(
+      (r) => r.finished && r.startsAt < before && (r.homeId === awayId || r.awayId === awayId)
+    );
+    if (budget.remaining >= 1) {
+      try {
+        const params: Record<string, string | number> = { h2h: `${homeId}-${awayId}` };
+        if (lastAllowed) params.last = H2H_GAMES;
+        const rows = parseFixtures(await this.request("/fixtures/headtohead", params, budget));
+        h2h = rows
+          .filter((r) => r.finished && r.startsAt < before)
+          .sort((a, b) => b.startsAt - a.startsAt)
+          .slice(0, H2H_GAMES)
+          .map((r) => toTeamGame(r, homeId));
+      } catch (err) {
+        if (err instanceof ProviderLimitError) throw err;
+        notes.push("Confronto direto fora do plano gratuito: usando só os jogos da temporada.");
+      }
+    }
+    if (!h2h && fromSeason.length > 0) {
+      h2h = fromSeason.sort((a, b) => b.startsAt - a.startsAt).slice(0, H2H_GAMES).map((r) => toTeamGame(r, homeId));
+    }
+    if (!home || !away) notes.push("Cota gratuita insuficiente agora para o histórico completo dos dois times.");
+    return { home, away, h2h, notes };
+  }
+}
+
+const HISTORY_GAMES = 10;
+const H2H_GAMES = 5;
+const DONE_CODES = new Set(["FT", "AET", "PEN"]);
+
+interface FixtureRow {
+  startsAt: number;
+  finished: boolean;
+  competition: string | null;
+  homeId: number;
+  awayId: number;
+  homeName: string;
+  awayName: string;
+  homeGoals: number;
+  awayGoals: number;
+}
+
+function parseFixtures(response: unknown): FixtureRow[] {
+  if (!Array.isArray(response)) return [];
+  const rows: FixtureRow[] = [];
+  for (const item of response) {
+    if (!isRecord(item) || !isRecord(item.fixture) || !isRecord(item.teams)) continue;
+    const home = isRecord(item.teams.home) ? item.teams.home : null;
+    const away = isRecord(item.teams.away) ? item.teams.away : null;
+    const homeId = asNumber(home?.id);
+    const awayId = asNumber(away?.id);
+    const homeName = asString(home?.name);
+    const awayName = asString(away?.name);
+    const goals = isRecord(item.goals) ? item.goals : {};
+    const hg = asNumber(goals.home);
+    const ag = asNumber(goals.away);
+    const startsAt = Date.parse(String(item.fixture.date ?? ""));
+    if (homeId === null || awayId === null || !homeName || !awayName || Number.isNaN(startsAt)) continue;
+    const short = isRecord(item.fixture.status) ? asString(item.fixture.status.short) : null;
+    rows.push({
+      startsAt,
+      finished: Boolean(short && DONE_CODES.has(short)) && hg !== null && ag !== null,
+      competition: isRecord(item.league) ? asString(item.league.name) : null,
+      homeId,
+      awayId,
+      homeName,
+      awayName,
+      homeGoals: hg ?? 0,
+      awayGoals: ag ?? 0,
+    });
+  }
+  return rows;
+}
+
+function toTeamGame(r: FixtureRow, teamId: number): TeamGame {
+  const isHome = r.homeId === teamId;
+  const scored = isHome ? r.homeGoals : r.awayGoals;
+  const conceded = isHome ? r.awayGoals : r.homeGoals;
+  return {
+    date: new Date(r.startsAt).toISOString(),
+    opponent: isHome ? r.awayName : r.homeName,
+    isHome,
+    scored,
+    conceded,
+    result: resultOf(scored, conceded),
+    competition: r.competition,
+  };
 }

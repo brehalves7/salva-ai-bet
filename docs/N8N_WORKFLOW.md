@@ -118,7 +118,7 @@ Toda resposta (menos 401) traz `ok`, `action` e **`reply`**, já pronto em pt-BR
 | 200 | `HELP` | "ajuda", mensagem sem bilhete ou comando desconhecido | — |
 | 200 | `LINKED` | Número/Telegram ligado à conta pelo `SAB-XXXX` | `userId` |
 | 400 | `INVALID` | JSON fora do contrato ou remetente sem telefone/Telegram ID | `error` (campo e motivo, para depurar no n8n) |
-| 403 | `PLAN_INACTIVE` | Plano não ACTIVE nem TRIAL no prazo | `planStatus` |
+| 403 | `PLAN_INACTIVE` | Sem acesso pago (Free, teste vencido, cancelado ou bloqueado no D+1) | `accessState`, `blockReason` |
 | 404 | `UNKNOWN_USER` | Remetente não vinculado ou código inexistente | — |
 | 422 | `NEEDS_INFO` | Leitura incompleta: sem seleções, sem stake, sem odd, odd/stake absurdas ou `confidence < 0,6` | `missing: string[]` |
 | 500 | `INVALID` | Erro interno | `reply` genérico |

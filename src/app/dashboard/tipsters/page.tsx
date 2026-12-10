@@ -2,9 +2,14 @@ import { TipsterAuditView, type AuditRow } from "@/components/tipsters/TipsterAu
 import { computeTipsterAudit } from "@/lib/metrics";
 import { getUserBets, listBankrolls } from "@/lib/queries/bets";
 import { requireUser } from "@/lib/session";
+import { PaidFeatureGate } from "@/components/billing/PaidFeatureGate";
+import { getUserAccess } from "@/lib/billing/server";
 
 export default async function TipsterAuditPage() {
   const user = await requireUser();
+  // Auditoria de Tipsters faz parte do recurso pago MULTI_BANKROLL (Free/Blocked veem o aviso).
+  const access = await getUserAccess(user.id);
+  if (!access?.hasPaidAccess) return <PaidFeatureGate feature="MULTI_BANKROLL" access={access} />;
   const [bankrolls, bets] = await Promise.all([listBankrolls(user.id), getUserBets(user.id)]);
 
   const rows: AuditRow[] = bankrolls.map((bankroll) => {

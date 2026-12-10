@@ -5,8 +5,8 @@ import { listAdminUsers, listUsersQuerySchema } from "@/lib/queries/admin";
 
 /**
  * GET /api/admin/users — clientes para o Super Admin.
- * Query: `q` (nome, e-mail ou SAB-XXXX), `plan` (FREE|PRO|ANNUAL),
- * `status` (TRIAL|ACTIVE|PAST_DUE|CANCELED|INACTIVE), `role` (USER|ADMIN),
+ * Query: `q` (nome, e-mail ou SAB-XXXX), `plan` (FREE|PAID),
+ * `status` (FREE|ACTIVE|BLOCKED|CANCELED), `role` (USER|ADMIN),
  * `page` (padrão 1) e `pageSize` (padrão 50, máx. 1000).
  */
 export async function GET(req: NextRequest) {

@@ -1,12 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { Prisma, type BetSource, type BetType } from "@prisma/client";
 import prisma from "@/lib/prisma";
-import {
-  hasActivePlan,
-  inactivePlanResponse,
-  jsonError,
-  requireApiUser,
-} from "@/lib/api-session";
+import { jsonError, requireApiUser } from "@/lib/api-session";
 import {
   BetValidationError,
   MARKET_CATEGORIES,
@@ -119,8 +114,8 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   const session = await requireApiUser(req.headers);
   if (!session.ok) return session.response;
+  // Registro manual pelo site é recurso do plano Free: vale também para conta bloqueada.
   const { user } = session;
-  if (!hasActivePlan(user)) return inactivePlanResponse(user);
 
   try {
     const body = await parseJsonBody(req, betBodySchema);

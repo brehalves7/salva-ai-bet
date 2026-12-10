@@ -13,20 +13,40 @@ enum Role {
   ADMIN
 }
 
+/// Status das assinaturas do gateway (tabela `Subscription`, histórico).
+/// O acesso do usuário usa `User.plan` + `User.subscriptionStatus`.
 enum PlanStatus {
   TRIAL
   ACTIVE
   PAST_DUE
   CANCELED
-  /// Desativado manualmente pelo Super Admin (Etapa 3C).
   INACTIVE
 }
 
-/// Plano comercial (Etapa 3C). ANNUAL guarda em `planPrice` o valor do ano inteiro.
+/// Plano comercial: FREE (recursos básicos) ou PAID (assinante). O ciclo fica em `billingCycle`.
 enum Plan {
   FREE
-  PRO
+  PAID
+}
+
+/// Ciclo do plano PAID. ANNUAL guarda em `planPrice` o valor do ano (MRR = ÷ 12).
+enum BillingCycle {
+  MONTHLY
   ANNUAL
+}
+
+/// Situação da assinatura. BLOCKED = inadimplência (D+1 após `currentPeriodEnd`) ou bloqueio manual.
+enum SubscriptionStatus {
+  FREE
+  ACTIVE
+  BLOCKED
+  CANCELED
+}
+
+enum CatalogProductType {
+  EBOOK
+  COURSE
+  MATERIAL
 }
 
 enum BetType {
@@ -82,14 +102,20 @@ model User {
   whatsappPhone     String?    @unique
   telegramId        String?    @unique
   linkCode          String?    @unique
-  planStatus        PlanStatus @default(TRIAL)
-  plan              Plan       @default(FREE)
-  /// Valor cobrado por ciclo: mensal no PRO, anual no ANNUAL (o MRR divide por 12).
-  planPrice         Float?
-  trialEndsAt       DateTime?
-  lastInteractionAt DateTime?
-  createdAt         DateTime   @default(now())
-  updatedAt         DateTime   @updatedAt
+  plan               Plan               @default(FREE)
+  subscriptionStatus SubscriptionStatus @default(FREE)
+  billingCycle       BillingCycle?
+  /// Valor cobrado por ciclo: mensal no MONTHLY, anual no ANNUAL (o MRR divide por 12).
+  planPrice          Float?
+  /// Último dia pago. Sem renovação, o acesso pago trava no dia seguinte (D+1, fuso de Brasília).
+  currentPeriodEnd   DateTime?
+  blockedAt          DateTime?
+  blockReason        String?
+  /// Teste grátis do cadastro (7 dias): libera os recursos pagos até esta data.
+  trialEndsAt        DateTime?
+  lastInteractionAt  DateTime?
+  createdAt          DateTime           @default(now())
+  updatedAt          DateTime           @updatedAt
 
   sessions       Session[]
   accounts       Account[]
@@ -99,8 +125,8 @@ model User {
   crmLogs        CrmLog[]
   bettingProfile UserBettingProfile?
 
-  @@index([planStatus])
-  @@index([plan])
+  @@index([plan, subscriptionStatus])
+  @@index([currentPeriodEnd])
   @@index([lastInteractionAt])
 }
 
@@ -367,4 +393,27 @@ model UserBettingProfile {
   updatedAt          DateTime     @updatedAt
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+// ─── Vitrine de Livros & Cursos ──────────────────────────────────────────────
+
+/// Produto da vitrine `/conteudos`, gerenciado no `/admin`. Capa sempre por URL externa https (CSP).
+model CatalogProduct {
+  id                 String             @id @default(cuid())
+  title              String
+  slug               String             @unique
+  type               CatalogProductType
+  subtitle           String?
+  description        String
+  coverUrl           String?
+  price              Float
+  checkoutUrl        String?
+  /// Assinantes com acesso pago recebem o material sem custo extra.
+  includedInPaidPlan Boolean            @default(false)
+  isPublished        Boolean            @default(false)
+  sortOrder          Int                @default(0)
+  createdAt          DateTime           @default(now())
+  updatedAt          DateTime           @updatedAt
+
+  @@index([isPublished, sortOrder])
 }

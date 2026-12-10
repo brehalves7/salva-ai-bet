@@ -3,7 +3,11 @@ import { HeroSection } from "@/components/landing/HeroSection";
 import { HowItWorks } from "@/components/landing/HowItWorks";
 import { FeaturesGrid } from "@/components/landing/FeaturesGrid";
 import { PricingSection } from "@/components/landing/PricingSection";
+import { CatalogHighlight } from "@/components/landing/CatalogHighlight";
 import { Footer } from "@/components/landing/Footer";
+
+// A vitrine da home lê o catálogo do banco: revalida a cada 5 min (ISR).
+export const revalidate = 300;
 
 export default function LandingPage() {
   return (
@@ -14,6 +18,7 @@ export default function LandingPage() {
         <HowItWorks />
         <FeaturesGrid />
         <PricingSection />
+        <CatalogHighlight />
       </main>
       <Footer />
     </div>

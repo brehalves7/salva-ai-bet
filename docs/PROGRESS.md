@@ -1,8 +1,8 @@
 # PROGRESS.md — Histórico de Entregas e Roadmap
 
-> **Última atualização:** 09/12/2026 (Auditoria de Segurança & LGPD)
+> **Última atualização:** 09/12/2026 (Planos Free vs. Pagante, Vitrine e Admin)
 
-## Status Atual: Auditoria de Segurança & LGPD aplicada ✅ — próximo: preencher controlador/DPO em `src/lib/legal.ts`, definir `BETTER_AUTH_SECRET`, montar o fluxo no n8n (`docs/N8N_WORKFLOW.md`) e a Etapa 3D
+## Status Atual: Planos Free/Pagante com bloqueio D+1, vitrine `/conteudos` e `/admin` com abas ✅ — próximo: `prisma db push` de limpeza após o deploy, preencher `src/lib/legal.ts`, `BETTER_AUTH_SECRET`, fluxo no n8n e Etapa 3D
 
 ### Roadmap (reorganizado em 08/12/2026, detalhes em `docs/PRD.md` seção 4)
 | Etapa | Escopo | Status |
@@ -11,6 +11,31 @@
 | **2** | APIs esportivas gratuitas (API-Football + BALLDONTLIE) com cache no PostgreSQL, agenda no modal e Radar de Jogos | ✅ Entregue em 08/12/2026 |
 | **3** | Motor de probabilidades baseado no perfil e nos filtros do apostador (histórico + dados externos) | 🟡 3A, 3B e 3C entregues em 09/12/2026 (perfil + aderência no Radar; múltiplas bancas + Auditoria de Tipsters; Painel Super Admin); 3D próxima |
 | **4** | Automação WhatsApp & Telegram (`n8n` + IA): texto, print, áudio e comandos rápidos | ✅ Webhook entregue em 09/12/2026 (fluxo n8n a montar) |
+
+---
+
+## Confronto: Ver Confronto, Próximos Jogos & Gating de Tipsters ✅ (09/12/2026)
+- Radar: busca por time/liga já existia; botão dos cards renomeado para **Ver Confronto** (`/dashboard/radar/[matchId]`).
+- Confronto: nova seção **Próximos jogos** de cada time via `getUpcomingForMatch` (`sports-providers/service.ts`), lida só do `SportsEventCache` (zero cota, funciona em DEMO).
+- Médias por esporte (gols no Futebol, pontos na NBA), últimos jogos, H2H, aderência e "Apostar neste jogo" pré-preenchido já existiam.
+- `/dashboard/tipsters` agora exige acesso pago (`PaidFeatureGate` `MULTI_BANKROLL`); Free/Blocked veem aviso de upgrade/bloqueio. Radar, Confronto e 2ª banca já eram gated.
+- Bancas (`Bankroll` PERSONAL/TIPSTER, seletor no `/dashboard`, banca ao salvar aposta) já vinham da Etapa 3B; sem mudança de schema.
+
+## Planos Free vs. Pagante, Vitrine & Admin ✅ (09/12/2026)
+- **Schema:** `Plan` FREE/PAID + `BillingCycle` (MONTHLY/ANNUAL), `subscriptionStatus` (FREE/ACTIVE/BLOCKED/CANCELED), `currentPeriodEnd`, `blockedAt`, `blockReason` e model `CatalogProduct`; dados migrados por `prisma/sql/2026-12-09-billing-v2.sql` (aditivo, já aplicado no Supabase). `planStatus` saiu do schema: rodar `npx prisma db push` só depois do deploy (remove a coluna e PRO/ANNUAL do enum).
+- **Acesso** `src/lib/billing/`: `evaluateAccess` (D+1 em Brasília, teste de 7 dias via `trialEndsAt`, admin sempre liberado), `resolveAccess`/`sweepOverdueSubscriptions` gravam BLOCKED + `CrmLog` `SUBSCRIPTION_BLOCKED_OVERDUE`, mensagem padrão para site e chat. Pago: bot, Radar, análise, 2ª banca em diante e conteúdos inclusos; Free mantém painel, registro manual e Raio-X.
+- **Vitrine:** `/conteudos` pública com filtros (Livros/Cursos/Materiais), cards com capa https, benefícios, preço e CTA ("Acessar" para assinantes em itens inclusos); seção na home (ISR 5 min) e links na Navbar, rodapé e sidebar.
+- **Admin `/admin`:** aba Assinantes & Bloqueios (cards de pagantes, bloqueados D+1, Free e MRR anual ÷ 12; tabela com vencimento, data/motivo do bloqueio; Ativar/Renovar, Bloquear com motivo, Desbloquear, +7 dias, Editar, Free/Cancelar) e aba Livros & Cursos (CRUD, publicar/ocultar, ordenar) em `/api/admin/catalog`. Billing webhook e bot n8n usam a mesma regra.
+- **Validação:** `prisma generate`, `tsc`, `eslint` e `npm run build` ok; regra D+1 testada (23:59 x 00:00 de Brasília) e APIs/telas testadas em `next start` com contas e produtos de teste no Supabase (apagados depois).
+
+---
+
+## Análise Profunda de Confronto ✅ (09/12/2026)
+- **Dados:** `getMatchHistory` em cada adaptador (API-Football `/fixtures?team&last` com fallback para a temporada + `/fixtures/headtohead`; BALLDONTLIE só `/v1/games` em 2 req; DEMO determinístico e coerente com as médias), tipos `TeamGame`/`MatchHistoryRaw` em `types.ts`.
+- **Cache:** histórico em `SportsEventCache.rawStatsJson.history` (sem migração; TTL 8–12h, 7 dias se encerrado, 2h se parcial), preservado nas novas sincronizações, + memória 10 min; sem chave/cota cai nas médias da temporada em cache com aviso.
+- **Cálculo puro** `src/lib/analytics/matchup.ts`: médias feitos/sofridos/total, últimos 5, aproveitamento, sequência, casa/fora, over da linha de referência, ambos marcam, H2H, projeção simples e até 6 tendências; `matchup-data.ts` junta com a aderência (`matchProfile`).
+- **API e telas:** `GET /api/sports/matches/[id]/analysis` e `/dashboard/radar/[matchId]` (cabeçalho A x B, aderência, cards de médias, comparação, projeção, tendências, últimos jogos, H2H e "Apostar neste jogo" com `NewBetDialog` pré-preenchido); card do Radar ganhou "Análise do confronto".
+- **Validação:** `prisma generate`, `tsc --noEmit`, `eslint` e `npm run build` ok; testado em servidor local (DEMO) com usuário de teste no Supabase (apagado depois), API, tela e modal de aposta. Falta validar com chaves reais (custo de até 5 req por confronto na API-Football).
 
 ---
 

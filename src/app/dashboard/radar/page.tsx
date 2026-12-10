@@ -1,4 +1,6 @@
 import { RadarView } from "@/components/sports/RadarView";
+import { PaidFeatureGate } from "@/components/billing/PaidFeatureGate";
+import { getUserAccess } from "@/lib/billing/server";
 import { withInsights } from "@/lib/analytics/profile-data";
 import { resolveBankrollScope } from "@/lib/queries/bets";
 import { requireUser } from "@/lib/session";
@@ -16,6 +18,9 @@ function safeDate(value: string | undefined): string {
 
 export default async function RadarPage({ searchParams }: PageProps<"/dashboard/radar">) {
   const user = await requireUser();
+  // Recurso pago: checado na page (o layout renderiza em paralelo) antes de gastar cota de API.
+  const access = await getUserAccess(user.id);
+  if (!access?.hasPaidAccess) return <PaidFeatureGate feature="RADAR" access={access} />;
   const params = await searchParams;
   const date = safeDate(typeof params.date === "string" ? params.date : undefined);
   const sportParam = typeof params.sport === "string" ? params.sport.toUpperCase() : "";

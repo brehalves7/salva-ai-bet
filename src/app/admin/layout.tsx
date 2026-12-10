@@ -3,6 +3,8 @@ import { redirect } from "next/navigation";
 import { auth } from "@/lib/auth";
 import { resolveRole } from "@/lib/admin";
 import { DashboardShell } from "@/components/dashboard/DashboardShell";
+import { getUserAccess } from "@/lib/billing/server";
+import { toShellAccess } from "@/lib/billing/shell";
 
 export default async function AdminLayout({
   children,
@@ -27,7 +29,7 @@ export default async function AdminLayout({
       userName={user.name}
       userEmail={user.email}
       linkCode={user.linkCode ?? undefined}
-      planStatus={user.planStatus ?? undefined}
+      access={toShellAccess(await getUserAccess(user.id))}
       isAdmin
     >
       {children}

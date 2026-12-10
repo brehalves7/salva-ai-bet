@@ -1,15 +1,16 @@
 import { NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
-import type { PlanStatus } from "@prisma/client";
 import { auth } from "@/lib/auth";
 import { resolveRole } from "@/lib/admin";
+import type { Access } from "@/lib/billing/access";
+import { accessSelect, paidAccessDenied, resolveAccess } from "@/lib/billing/server";
 
 export type ApiUser = {
   id: string;
   email: string;
   role: "USER" | "ADMIN";
-  planStatus: PlanStatus;
-  trialEndsAt: Date | null;
+  /** Acesso avaliado em tempo real (bloqueio D+1 já gravado quando vence). */
+  access: Access;
 };
 
 type SessionResult =
@@ -33,12 +34,12 @@ export async function requireApiUser(headers: Headers): Promise<SessionResult> {
     };
   }
 
-  const user = await prisma.user.findUnique({
+  const row = await prisma.user.findUnique({
     where: { id: session.user.id },
-    select: { id: true, email: true, role: true, planStatus: true, trialEndsAt: true },
+    select: { ...accessSelect, email: true },
   });
 
-  if (!user) {
+  if (!row) {
     return {
       ok: false,
       response: NextResponse.json(
@@ -48,7 +49,10 @@ export async function requireApiUser(headers: Headers): Promise<SessionResult> {
     };
   }
 
-  return { ok: true, user };
+  return {
+    ok: true,
+    user: { id: row.id, email: row.email, role: row.role, access: await resolveAccess(row) },
+  };
 }
 
 /**
@@ -68,27 +72,22 @@ export async function requireApiAdmin(headers: Headers): Promise<SessionResult> 
       ),
     };
   }
-  return { ok: true, user: { ...session.user, role } };
+  return {
+    ok: true,
+    user: { ...session.user, role, access: { ...session.user.access, hasPaidAccess: true } },
+  };
 }
 
 /**
- * Mesma regra do webhook n8n: ACTIVE, ou TRIAL dentro do prazo.
+ * Sessão válida + acesso pago (PAID em dia, teste no prazo ou admin).
+ * 403 com a mensagem padrão de bloqueio/upgrade quando falta o plano.
  */
-export function hasActivePlan(user: ApiUser): boolean {
-  if (user.planStatus === "ACTIVE") return true;
-  if (user.planStatus !== "TRIAL") return false;
-  return user.trialEndsAt === null || user.trialEndsAt.getTime() >= Date.now();
-}
-
-export function inactivePlanResponse(user: ApiUser): NextResponse {
-  return NextResponse.json(
-    {
-      error:
-        "Assinatura inativa ou período de teste expirado. Regularize seu plano no painel.",
-      planStatus: user.planStatus,
-    },
-    { status: 403 }
-  );
+export async function requireApiPaidUser(headers: Headers): Promise<SessionResult> {
+  const session = await requireApiUser(headers);
+  if (!session.ok) return session;
+  if (session.user.access.hasPaidAccess) return session;
+  if ((await resolveRole(session.user)) === "ADMIN") return session;
+  return { ok: false, response: paidAccessDenied(session.user.access) };
 }
 
 export function jsonError(message: string, status: number, extra?: object) {

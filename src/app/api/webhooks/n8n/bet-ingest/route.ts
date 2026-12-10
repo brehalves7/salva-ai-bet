@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
-import { hasActivePlan } from "@/lib/api-session";
+import { accessDeniedMessage } from "@/lib/billing/access";
+import { resolveAccess } from "@/lib/billing/server";
 import { BetValidationError } from "@/lib/bets";
 import { firstZodMessage } from "@/lib/bankrolls";
 import { helpReply, parseCommand, runCommand } from "@/lib/n8n/commands";
@@ -144,14 +145,15 @@ export async function POST(req: NextRequest) {
 
     if (command?.name === "HELP") return respond("HELP", helpReply(), 200, { userId: user.id });
 
-    // ── Assinatura: só ACTIVE ou TRIAL no prazo usam o bot ──
-    if (!hasActivePlan(user)) {
-      return respond(
-        "PLAN_INACTIVE",
-        `Seu ${user.planStatus === "TRIAL" ? "período de teste acabou" : "plano está inativo"}. Regularize em ${panelUrl()} para continuar registrando pelo chat.`,
-        403,
-        { planStatus: user.planStatus, userId: user.id }
-      );
+    // ── Assinatura: bot é recurso pago (PAID em dia, teste no prazo ou admin) ──
+    // A checagem grava o bloqueio D+1 quando o plano venceu sem renovação.
+    const access = await resolveAccess(user);
+    if (!access.hasPaidAccess) {
+      return respond("PLAN_INACTIVE", accessDeniedMessage(access, "chat", panelUrl()), 403, {
+        accessState: access.state,
+        blockReason: access.blockReason,
+        userId: user.id,
+      });
     }
 
     // ── Comandos rápidos de consulta ──

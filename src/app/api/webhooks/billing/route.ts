@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { PlanStatus, Prisma } from "@prisma/client";
 import { z } from "zod";
 import prisma from "@/lib/prisma";
-import { planFromName } from "@/lib/plans";
+import { CYCLE_DAYS, cycleFromName } from "@/lib/billing/plans";
 import { firstZodMessage } from "@/lib/bankrolls";
 import { secretMatches } from "@/lib/webhook-security";
 
@@ -58,6 +58,63 @@ function resolvePlanStatus(event: string, explicitStatus?: PlanStatus): PlanStat
     return "TRIAL";
   }
   return "ACTIVE";
+}
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Status do gateway -> campos do User no modelo FREE/PAID:
+ * - ACTIVE: PAID em dia, vencimento = `currentPeriodEnd` do gateway (ou +1 ciclo), limpa bloqueio.
+ * - PAST_DUE: mantém ACTIVE até o vencimento; o bloqueio entra sozinho no D+1
+ *   (sem vencimento conhecido, bloqueia já).
+ * - CANCELED: volta para FREE com status CANCELED. TRIAL: teste até o vencimento informado.
+ * - INACTIVE: bloqueio imediato.
+ */
+function userDataFromGateway(
+  status: PlanStatus,
+  planName: string,
+  amount: number,
+  periodEnd: Date | null,
+  current: { currentPeriodEnd: Date | null; trialEndsAt: Date | null }
+): Prisma.UserUpdateInput {
+  const now = new Date();
+  const cycle = cycleFromName(planName) ?? "MONTHLY";
+
+  switch (status) {
+    case "ACTIVE": {
+      const keep = current.currentPeriodEnd && current.currentPeriodEnd > now ? current.currentPeriodEnd : null;
+      return {
+        plan: "PAID",
+        subscriptionStatus: "ACTIVE",
+        billingCycle: cycle,
+        planPrice: amount,
+        currentPeriodEnd: periodEnd ?? keep ?? new Date(now.getTime() + CYCLE_DAYS[cycle] * DAY_MS),
+        blockedAt: null,
+        blockReason: null,
+      };
+    }
+    case "PAST_DUE": {
+      const end = periodEnd ?? current.currentPeriodEnd;
+      if (end) return { plan: "PAID", currentPeriodEnd: end };
+      return {
+        subscriptionStatus: "BLOCKED",
+        blockedAt: now,
+        blockReason: "Inadimplência: pagamento recusado no gateway.",
+      };
+    }
+    case "CANCELED":
+      return { plan: "FREE", subscriptionStatus: "CANCELED", planPrice: null };
+    case "TRIAL":
+      return {
+        trialEndsAt: periodEnd ?? new Date(Math.max(now.getTime(), current.trialEndsAt?.getTime() ?? 0) + 7 * DAY_MS),
+      };
+    case "INACTIVE":
+      return {
+        subscriptionStatus: "BLOCKED",
+        blockedAt: now,
+        blockReason: "Assinatura desativada no gateway.",
+      };
+  }
 }
 
 /** Metadado do gateway limitado a 2 KB para não inchar o CrmLog. */
@@ -116,7 +173,13 @@ export async function POST(req: NextRequest) {
 
     const user = await prisma.user.findUnique({
       where: { id: targetUserId },
-      select: { id: true, planStatus: true },
+      select: {
+        id: true,
+        plan: true,
+        subscriptionStatus: true,
+        currentPeriodEnd: true,
+        trialEndsAt: true,
+      },
     });
 
     if (!user) {
@@ -134,13 +197,15 @@ export async function POST(req: NextRequest) {
     const result = await prisma.$transaction(async (tx) => {
       const updatedUser = await tx.user.update({
         where: { id: user.id },
-        // Espelha o plano comercial no User (base do MRR do Super Admin).
-        data: {
-          planStatus: nextStatus,
-          plan: planFromName(planName),
-          planPrice: planFromName(planName) === "FREE" ? null : amount,
+        // Espelha a assinatura no User (base do acesso D+1 e do MRR do Super Admin).
+        data: userDataFromGateway(nextStatus, planName, amount, currentPeriodEnd, user),
+        select: {
+          id: true,
+          plan: true,
+          subscriptionStatus: true,
+          currentPeriodEnd: true,
+          blockReason: true,
         },
-        select: { id: true, planStatus: true },
       });
 
       const subData = {
@@ -171,7 +236,8 @@ export async function POST(req: NextRequest) {
             gateway,
             planName,
             amount,
-            previousStatus: user.planStatus,
+            previousStatus: user.subscriptionStatus,
+            previousPlan: user.plan,
             newStatus: nextStatus,
             externalSubId,
             gatewayMetadata: clampMetadata(body.metadata),

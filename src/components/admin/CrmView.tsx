@@ -1,7 +1,6 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import type { PlanStatus } from "@prisma/client";
 import {
   Users,
   CheckCircle2,
@@ -13,16 +12,17 @@ import {
   Send,
 } from "lucide-react";
 import type { SubscriberView } from "@/lib/view-types";
+import type { AccessState } from "@/lib/billing/access";
 import { cn, formatBRL } from "@/lib/utils";
 
-type CrmFilter = "ALL" | PlanStatus | "INACTIVE_5D";
+type CrmFilter = "ALL" | AccessState | "INACTIVE_5D";
 
 function getDaysSince(isoDate: string): number {
   const diffMs = Date.now() - new Date(isoDate).getTime();
   return Math.floor(diffMs / (1000 * 60 * 60 * 24));
 }
 
-function PlanStatusBadge({ status }: { status: PlanStatus }) {
+function PlanStatusBadge({ status }: { status: AccessState }) {
   switch (status) {
     case "ACTIVE":
       return (
@@ -36,10 +36,10 @@ function PlanStatusBadge({ status }: { status: PlanStatus }) {
           TRIAL
         </span>
       );
-    case "PAST_DUE":
+    case "BLOCKED":
       return (
         <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/30 bg-amber-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-amber-400">
-          INADIMPLENTE
+          BLOQUEADO
         </span>
       );
     case "CANCELED":
@@ -48,10 +48,10 @@ function PlanStatusBadge({ status }: { status: PlanStatus }) {
           CANCELADO
         </span>
       );
-    case "INACTIVE":
+    case "FREE":
       return (
         <span className="inline-flex items-center gap-1 rounded-full border border-zinc-600/40 bg-zinc-700/20 px-2.5 py-0.5 text-[11px] font-semibold text-zinc-400">
-          INATIVO
+          FREE
         </span>
       );
   }
@@ -63,18 +63,18 @@ export function CrmView({ subscribers }: { subscribers: SubscriberView[] }) {
 
   const metrics = useMemo(() => {
     const trialCount = subscribers.filter(
-      (u) => u.planStatus === "TRIAL"
+      (u) => u.accessState === "TRIAL"
     ).length;
     const activeCount = subscribers.filter(
-      (u) => u.planStatus === "ACTIVE"
+      (u) => u.accessState === "ACTIVE"
     ).length;
     const inactive5dCount = subscribers.filter(
       (u) =>
-        (u.planStatus === "TRIAL" || u.planStatus === "ACTIVE") &&
+        (u.accessState === "TRIAL" || u.accessState === "ACTIVE") &&
         getDaysSince(u.lastInteractionAt) >= 5
     ).length;
     const mrr = subscribers.filter(
-      (u) => u.planStatus === "ACTIVE"
+      (u) => u.accessState === "ACTIVE"
     ).reduce((acc, u) => acc + u.mrrAmount, 0);
 
     return {
@@ -90,10 +90,10 @@ export function CrmView({ subscribers }: { subscribers: SubscriberView[] }) {
     return subscribers.filter((user) => {
       if (filter === "INACTIVE_5D") {
         const isInactive =
-          (user.planStatus === "TRIAL" || user.planStatus === "ACTIVE") &&
+          (user.accessState === "TRIAL" || user.accessState === "ACTIVE") &&
           getDaysSince(user.lastInteractionAt) >= 5;
         if (!isInactive) return false;
-      } else if (filter !== "ALL" && user.planStatus !== filter) {
+      } else if (filter !== "ALL" && user.accessState !== filter) {
         return false;
       }
 
@@ -224,7 +224,7 @@ export function CrmView({ subscribers }: { subscribers: SubscriberView[] }) {
                   { id: "ACTIVE", label: "Ativos" },
                   { id: "TRIAL", label: "Trial" },
                   { id: "INACTIVE_5D", label: "Inativos +5d" },
-                  { id: "PAST_DUE", label: "Inadimplentes" },
+                  { id: "BLOCKED", label: "Bloqueados" },
                   { id: "CANCELED", label: "Cancelados" },
                 ] as const
               ).map((item) => (
@@ -266,8 +266,8 @@ export function CrmView({ subscribers }: { subscribers: SubscriberView[] }) {
                 {filteredUsers.map((user) => {
                   const daysSince = getDaysSince(user.lastInteractionAt);
                   const isInactiveAlert =
-                    (user.planStatus === "TRIAL" ||
-                      user.planStatus === "ACTIVE") &&
+                    (user.accessState === "TRIAL" ||
+                      user.accessState === "ACTIVE") &&
                     daysSince >= 5;
 
                   return (
@@ -309,7 +309,7 @@ export function CrmView({ subscribers }: { subscribers: SubscriberView[] }) {
 
                       <td className="px-4 py-4">
                         <div className="flex flex-col items-start gap-1">
-                          <PlanStatusBadge status={user.planStatus} />
+                          <PlanStatusBadge status={user.accessState} />
                           <span className="text-[10px] text-zinc-500">
                             {user.planName}
                           </span>

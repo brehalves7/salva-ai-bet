@@ -5,8 +5,11 @@ import {
   ProviderLimitError,
   emptyAverages,
   emptyTeamStats,
+  resultOf,
   round1,
   type MatchDetailsEnrichment,
+  type MatchHistoryRaw,
+  type TeamGame,
   type MatchStatus,
   type NormalizedMatch,
   type NormalizedPlayerStat,
@@ -232,4 +235,127 @@ export class BallDontLieAdapter implements SportsDataProvider {
     );
     return { players };
   }
+
+  /**
+   * Últimos jogos dos dois times + confronto direto na temporada, só com `/v1/games` (free).
+   * Custo: 1 req (janela de 60 dias com os dois times) + 1 req (temporada do mandante, para o H2H).
+   */
+  async getMatchHistory(match: NormalizedMatch, budget: ProviderBudget): Promise<MatchHistoryRaw> {
+    const homeId = asNumber(match.meta?.homeTeamId);
+    const awayId = asNumber(match.meta?.awayTeamId);
+    if (homeId === null || awayId === null) {
+      return { home: null, away: null, h2h: null, notes: ["Ids dos times ausentes no cache: histórico indisponível."] };
+    }
+    const notes: string[] = [];
+    const before = match.startsAt.getTime();
+    const date = match.eventDate;
+    const games = new Map<number, BdlGame>();
+
+    if (budget.remaining >= 1) {
+      const body = await this.request(
+        "/v1/games",
+        [
+          ["team_ids[]", homeId],
+          ["team_ids[]", awayId],
+          ["start_date", shiftDate(date, -HISTORY_WINDOW_DAYS)],
+          ["end_date", shiftDate(date, 0)],
+          ["per_page", 100],
+        ],
+        budget
+      );
+      for (const g of parseGames(body)) games.set(g.id, g);
+    }
+
+    let h2hSearched = false;
+    if (budget.remaining >= 1) {
+      try {
+        const [y, m] = date.split("-").map(Number);
+        const season = m >= 10 ? y : y - 1;
+        const body = await this.request(
+          "/v1/games",
+          [["team_ids[]", homeId], ["seasons[]", season], ["per_page", 100]],
+          budget
+        );
+        for (const g of parseGames(body)) games.set(g.id, g);
+        h2hSearched = true;
+      } catch (err) {
+        if (!(err instanceof ProviderLimitError || err instanceof ProviderError)) throw err;
+      }
+    }
+    if (!h2hSearched) notes.push("Confronto direto limitado aos últimos 60 dias (limite de 5 req/min).");
+
+    const finished = [...games.values()]
+      .filter((g) => g.final && g.at < before)
+      .sort((a, b) => b.at - a.at);
+    const forTeam = (teamId: number) =>
+      finished
+        .filter((g) => g.home.id === teamId || g.away.id === teamId)
+        .slice(0, HISTORY_GAMES)
+        .map((g) => toBdlTeamGame(g, teamId));
+
+    const home = games.size > 0 ? forTeam(homeId) : null;
+    const away = games.size > 0 ? forTeam(awayId) : null;
+    const h2h = finished
+      .filter(
+        (g) =>
+          (g.home.id === homeId && g.away.id === awayId) || (g.home.id === awayId && g.away.id === homeId)
+      )
+      .slice(0, 5)
+      .map((g) => toBdlTeamGame(g, homeId));
+    return { home, away, h2h: games.size > 0 ? h2h : null, notes };
+  }
+}
+
+const HISTORY_WINDOW_DAYS = 60;
+const HISTORY_GAMES = 10;
+
+interface BdlGame {
+  id: number;
+  at: number;
+  final: boolean;
+  postseason: boolean;
+  home: BdlTeam;
+  away: BdlTeam;
+  homeScore: number;
+  awayScore: number;
+}
+
+function parseGames(body: Record<string, unknown>): BdlGame[] {
+  const out: BdlGame[] = [];
+  for (const g of Array.isArray(body.data) ? body.data : []) {
+    if (!isRecord(g)) continue;
+    const id = asNumber(g.id);
+    const home = teamOf(g.home_team);
+    const away = teamOf(g.visitor_team);
+    const hs = asNumber(g.home_team_score);
+    const vs = asNumber(g.visitor_team_score);
+    if (id === null || !home || !away || hs === null || vs === null) continue;
+    const at = Date.parse(String(g.datetime ?? g.date ?? ""));
+    out.push({
+      id,
+      at: Number.isNaN(at) ? 0 : at,
+      final: /final/i.test(String(g.status ?? "")) && hs + vs > 0,
+      postseason: g.postseason === true,
+      home,
+      away,
+      homeScore: hs,
+      awayScore: vs,
+    });
+  }
+  return out;
+}
+
+function toBdlTeamGame(g: BdlGame, teamId: number): TeamGame {
+  const isHome = g.home.id === teamId;
+  const scored = isHome ? g.homeScore : g.awayScore;
+  const conceded = isHome ? g.awayScore : g.homeScore;
+  return {
+    date: new Date(g.at).toISOString(),
+    opponent: isHome ? g.away.name : g.home.name,
+    isHome,
+    scored,
+    conceded,
+    result: resultOf(scored, conceded),
+    competition: g.postseason ? "NBA Playoffs" : "NBA",
+  };
 }

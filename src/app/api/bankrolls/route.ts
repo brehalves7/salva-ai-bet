@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { Prisma } from "@prisma/client";
 import prisma from "@/lib/prisma";
 import { jsonError, requireApiUser } from "@/lib/api-session";
+import { paidAccessDenied } from "@/lib/billing/server";
 import { MAX_BANKROLLS, createBankrollSchema, firstZodMessage } from "@/lib/bankrolls";
 import { listBankrolls, toBankrollView } from "@/lib/queries/bets";
 
@@ -33,6 +34,12 @@ export async function POST(req: NextRequest) {
   if (!parsed.success) return jsonError(firstZodMessage(parsed.error), 400);
   const input = parsed.data;
   const isTipster = input.type === "TIPSTER";
+
+  // Plano Free fica com 1 banca; a partir da segunda é recurso pago (MULTI_BANKROLL).
+  if (!session.user.access.hasPaidAccess && session.user.role !== "ADMIN") {
+    const existing = await prisma.bankroll.count({ where: { userId } });
+    if (existing >= 1) return paidAccessDenied(session.user.access);
+  }
 
   try {
     const created = await prisma.$transaction(async (tx) => {

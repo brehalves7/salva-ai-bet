@@ -55,10 +55,17 @@ export const auth = betterAuth({
         required: false,
         input: false,
       },
-      planStatus: {
+      // Plano e assinatura só mudam pelo webhook de billing e pelo Super Admin.
+      plan: {
         type: "string",
         required: false,
-        defaultValue: "TRIAL",
+        defaultValue: "FREE",
+        input: false,
+      },
+      subscriptionStatus: {
+        type: "string",
+        required: false,
+        defaultValue: "FREE",
         input: false,
       },
       // Gravados só pelo vínculo SAB-XXXX do bot (src/lib/n8n/identity.ts).
@@ -105,7 +112,9 @@ export const auth = betterAuth({
               where: { id: user.id },
               data: {
                 linkCode,
-                planStatus: "TRIAL",
+                // Conta nasce FREE com 7 dias de teste dos recursos pagos.
+                plan: "FREE",
+                subscriptionStatus: "FREE",
                 trialEndsAt,
                 // E-mail listado em ADMIN_EMAIL já nasce Super Admin.
                 ...(isEnvAdminEmail(user.email) ? { role: "ADMIN" as const } : {}),

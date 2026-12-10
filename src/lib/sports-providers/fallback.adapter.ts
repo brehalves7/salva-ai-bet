@@ -2,8 +2,11 @@ import { normalizeEntityName } from "@/lib/normalize";
 import {
   emptyAverages,
   emptyTeamStats,
+  resultOf,
   round1,
   type MatchDetailsEnrichment,
+  type MatchHistoryRaw,
+  type TeamGame,
   type NormalizedMatch,
   type NormalizedPlayerStat,
   type NormalizedTeamStats,
@@ -244,4 +247,84 @@ export class FallbackAdapter implements SportsDataProvider {
   async getMatchDetails(): Promise<MatchDetailsEnrichment> {
     return {};
   }
+
+  /**
+   * Histórico de demonstração determinístico (mesmo confronto = mesmos jogos), coerente
+   * com as médias do card: placares sorteados em torno de gols/pontos feitos e sofridos.
+   */
+  async getMatchHistory(match: NormalizedMatch): Promise<MatchHistoryRaw> {
+    const isNba = this.sport === "NBA";
+    const before = match.startsAt.getTime();
+    const pool = isNba
+      ? NBA_TEAMS
+      : (FOOTBALL_LEAGUES.find((l) => l.teams.includes(match.homeTeam))?.teams ??
+        FOOTBALL_LEAGUES.flatMap((l) => l.teams));
+
+    const score = (rnd: () => number, avg: number | null | undefined, fallback: number) => {
+      const mean = avg ?? fallback;
+      return isNba ? Math.round(mean - 12 + rnd() * 24) : poisson(rnd, mean);
+    };
+
+    const history = (team: string, stats: NormalizedTeamStats | null | undefined, rival: string): TeamGame[] => {
+      const rnd = seededRandom(`hist:${this.sport}:${team}:${match.eventDate}`);
+      const opponents = pool.filter((t) => t !== team && t !== rival);
+      const games: TeamGame[] = [];
+      for (let i = 0; i < 10; i++) {
+        const daysAgo = isNba ? 2 + i * 2 + Math.floor(rnd() * 2) : 4 + i * 6 + Math.floor(rnd() * 3);
+        const isHome = rnd() < 0.5;
+        let scored = score(rnd, isNba ? stats?.pointsForAvg : stats?.goalsForAvg, isNba ? 113 : 1.4);
+        let conceded = score(rnd, isNba ? stats?.pointsAgainstAvg : stats?.goalsAgainstAvg, isNba ? 112 : 1.1);
+        if (isNba && scored === conceded) scored += 1 + Math.floor(rnd() * 5);
+        if (isNba) conceded = Math.max(80, conceded);
+        games.push({
+          date: new Date(before - daysAgo * 86_400_000).toISOString(),
+          opponent: pick(rnd, opponents.length > 0 ? opponents : ["Adversário"]),
+          isHome,
+          scored,
+          conceded,
+          result: resultOf(scored, conceded),
+          competition: match.leagueName,
+        });
+      }
+      return games;
+    };
+
+    const pair = [match.homeTeam, match.awayTeam].sort().join("|");
+    const rnd = seededRandom(`h2h:${this.sport}:${pair}`);
+    const h2h: TeamGame[] = [];
+    for (let i = 0; i < 5; i++) {
+      const isHome = rnd() < 0.55;
+      let scored = score(rnd, isNba ? match.stats?.home?.pointsForAvg : match.stats?.home?.goalsForAvg, isNba ? 113 : 1.4);
+      const conceded = score(rnd, isNba ? match.stats?.away?.pointsForAvg : match.stats?.away?.goalsForAvg, isNba ? 112 : 1.2);
+      if (isNba && scored === conceded) scored += 2;
+      h2h.push({
+        date: new Date(before - (60 + i * (isNba ? 70 : 120)) * 86_400_000).toISOString(),
+        opponent: match.awayTeam,
+        isHome,
+        scored,
+        conceded,
+        result: resultOf(scored, conceded),
+        competition: match.leagueName,
+      });
+    }
+
+    return {
+      home: history(match.homeTeam, match.stats?.home, match.awayTeam),
+      away: history(match.awayTeam, match.stats?.away, match.homeTeam),
+      h2h,
+      notes: ["Histórico de demonstração (sem chave de API): placares fictícios coerentes com as médias."],
+    };
+  }
+}
+
+/** Amostra de Poisson (algoritmo de Knuth), suficiente para médias de gols. */
+function poisson(rnd: () => number, mean: number): number {
+  const limit = Math.exp(-Math.max(0.05, mean));
+  let k = 0;
+  let p = 1;
+  do {
+    k += 1;
+    p *= rnd();
+  } while (p > limit && k < 12);
+  return k - 1;
 }

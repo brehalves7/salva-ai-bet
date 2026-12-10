@@ -108,6 +108,8 @@ export interface SportsDataProvider {
     budget: ProviderBudget,
     options?: { statsOnly?: boolean }
   ): Promise<MatchDetailsEnrichment>;
+  /** Últimos jogos de cada time + confronto direto (sob o orçamento recebido). */
+  getMatchHistory(match: NormalizedMatch, budget: ProviderBudget): Promise<MatchHistoryRaw>;
 }
 
 /** Erro de cota/limite: o orquestrador cai para o modo demonstração sem quebrar a tela. */
@@ -170,3 +172,34 @@ export function dateInBrazil(date: Date): string {
 }
 
 export const round1 = (value: number) => Math.round(value * 10) / 10;
+
+// ─── Histórico de confronto (Análise Profunda) ───────────────────────────────
+
+export type GameResult = "W" | "D" | "L";
+
+/** Um jogo finalizado, na perspectiva de um time. */
+export interface TeamGame {
+  /** ISO do início do jogo. */
+  date: string;
+  opponent: string;
+  /** true = o time jogou em casa. */
+  isHome: boolean;
+  scored: number;
+  conceded: number;
+  result: GameResult;
+  competition: string | null;
+}
+
+/** Histórico bruto devolvido pelo provedor (o cálculo fica em `analytics/matchup.ts`). */
+export interface MatchHistoryRaw {
+  /** Últimos jogos do mandante (mais recente primeiro). null = indisponível. */
+  home: TeamGame[] | null;
+  away: TeamGame[] | null;
+  /** Confrontos diretos na perspectiva do mandante atual (mais recente primeiro). */
+  h2h: TeamGame[] | null;
+  /** Avisos de cobertura (plano gratuito, cota, temporada fora do plano). */
+  notes: string[];
+}
+
+export const resultOf = (scored: number, conceded: number): GameResult =>
+  scored > conceded ? "W" : scored < conceded ? "L" : "D";

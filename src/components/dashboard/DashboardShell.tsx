@@ -19,26 +19,37 @@ import {
   ArrowUpRight,
   LogOut,
   UserRound,
+  BookOpen,
+  Lock,
 } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { authClient } from "@/lib/auth-client";
+import { ACCESS_STATE_LABELS, type AccessState } from "@/lib/billing/access";
+
+/** Resumo serializável do acesso (src/lib/billing) para a sidebar e o aviso de bloqueio. */
+export interface ShellAccess {
+  state: AccessState;
+  daysLeft: number | null;
+  /** Mensagem padrão de bloqueio/upgrade; presente quando BLOCKED. */
+  blockedMessage: string | null;
+}
 
 interface DashboardShellProps {
   children: React.ReactNode;
   userName?: string;
   userEmail?: string;
   linkCode?: string;
-  planStatus?: string;
+  access?: ShellAccess;
   isAdmin?: boolean;
 }
 
-const PLAN_LABELS: Record<string, string> = {
-  TRIAL: "Teste",
-  ACTIVE: "Ativo",
-  PAST_DUE: "Pendente",
-  CANCELED: "Cancelado",
-  INACTIVE: "Inativo",
+const ACCESS_BADGE: Record<AccessState, string> = {
+  ACTIVE: "bg-emerald-500/15 text-emerald-400",
+  TRIAL: "bg-sky-500/15 text-sky-400",
+  FREE: "bg-zinc-700/40 text-zinc-300",
+  BLOCKED: "bg-red-500/15 text-red-400",
+  CANCELED: "bg-amber-500/15 text-amber-400",
 };
 
 const navItems = [
@@ -67,6 +78,12 @@ const navItems = [
     icon: Scale,
   },
   {
+    href: "/conteudos",
+    label: "Livros & Cursos",
+    description: "E-books, cursos e materiais",
+    icon: BookOpen,
+  },
+  {
     href: "/dashboard/conta",
     label: "Minha Conta",
     description: "Dados, privacidade e LGPD",
@@ -93,7 +110,7 @@ export function DashboardShell({
   userName = "Apostador",
   userEmail = "",
   linkCode = "SAB-----",
-  planStatus = "TRIAL",
+  access,
   isAdmin = false,
 }: DashboardShellProps) {
   const pathname = usePathname();
@@ -271,9 +288,22 @@ export function DashboardShell({
                 <p className="truncate text-xs font-semibold text-zinc-100">
                   {userName}
                 </p>
-                <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[9px] font-bold uppercase text-emerald-400">
-                  {PLAN_LABELS[planStatus] ?? planStatus}
-                </span>
+                {access && (
+                  <span
+                    className={cn(
+                      "rounded px-1.5 py-0.5 text-[9px] font-bold uppercase tabular-nums",
+                      ACCESS_BADGE[access.state]
+                    )}
+                    title={
+                      access.daysLeft !== null
+                        ? `${access.daysLeft} dia(s) restantes`
+                        : undefined
+                    }
+                  >
+                    {ACCESS_STATE_LABELS[access.state]}
+                    {access.state === "TRIAL" && access.daysLeft !== null ? ` · ${access.daysLeft}d` : ""}
+                  </span>
+                )}
               </div>
               <p className="truncate text-[11px] text-zinc-500">{userEmail}</p>
             </div>
@@ -330,6 +360,20 @@ export function DashboardShell({
         </header>
 
         <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto">
+          {access?.state === "BLOCKED" && access.blockedMessage && (
+            <div className="mb-6 flex flex-col gap-3 rounded-2xl border border-red-500/30 bg-red-500/10 p-4 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex items-start gap-2.5">
+                <Lock className="mt-0.5 h-4 w-4 shrink-0 text-red-400" />
+                <p className="text-sm leading-relaxed text-red-200">{access.blockedMessage}</p>
+              </div>
+              <Link
+                href="/#planos"
+                className="shrink-0 rounded-xl bg-emerald-500 px-4 py-2 text-center text-sm font-semibold text-zinc-950 hover:bg-emerald-400"
+              >
+                Renovar plano
+              </Link>
+            </div>
+          )}
           {children}
         </main>
       </div>

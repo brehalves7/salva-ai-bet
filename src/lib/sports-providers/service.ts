@@ -8,6 +8,7 @@ import {
   ProviderError,
   ProviderLimitError,
   todayInBrazil,
+  type MatchHistoryRaw,
   type MatchStatsBundle,
   type MatchStatus,
   type NormalizedMatch,
@@ -103,6 +104,14 @@ export interface ListMatchesResult {
 interface StoredStats {
   stats: MatchStatsBundle | null;
   providerMeta: Record<string, string | number | null> | null;
+  /** Histórico do confronto (Análise Profunda), buscado sob demanda e reaproveitado até expirar. */
+  history?: StoredHistory | null;
+}
+
+interface StoredHistory {
+  raw: MatchHistoryRaw;
+  fetchedAt: string;
+  expiresAt: string;
 }
 
 // ─── Provedores e cota ────────────────────────────────────────────────────────
@@ -313,8 +322,8 @@ function toSummary(row: SportsEventCache): MatchSummary {
   };
 }
 
-function toRowData(match: NormalizedMatch, expiresAt: Date) {
-  const stored: StoredStats = { stats: match.stats, providerMeta: match.meta ?? null };
+function toRowData(match: NormalizedMatch, expiresAt: Date, history: StoredHistory | null = null) {
+  const stored: StoredStats = { stats: match.stats, providerMeta: match.meta ?? null, history };
   return {
     sport: match.sport,
     provider: match.provider,
@@ -358,13 +367,15 @@ async function writeMatches(sport: Sport, date: string, provider: ProviderId, ma
   const ops: Prisma.PrismaPromise<unknown>[] = [];
   for (const match of matches) {
     const old = byExternal.get(match.externalEventId);
+    // Histórico do confronto já pago com cota sobrevive à nova sincronização da agenda.
+    const history = old ? (readStoredStats(old.rawStatsJson).history ?? null) : null;
     if (old) {
       // Não joga fora o que já foi pago com cota (estatísticas/elenco) em uma nova sincronização.
       const oldMatch = rowToMatch(old);
       if (!hasStats(match.stats) && hasStats(oldMatch.stats)) match.stats = oldMatch.stats;
       if (!match.players && oldMatch.players) match.players = oldMatch.players;
     }
-    const data = toRowData(match, expiresAt);
+    const data = toRowData(match, expiresAt, history);
     ops.push(
       prisma.sportsEventCache.upsert({
         where: {
@@ -575,7 +586,11 @@ export async function getMatchDetail(id: string): Promise<MatchDetail | null> {
           await prisma.sportsEventCache.update({
             where: { id },
             data: {
-              rawStatsJson: { stats, providerMeta: match.meta ?? null } as unknown as Prisma.InputJsonValue,
+              rawStatsJson: {
+                stats,
+                providerMeta: match.meta ?? null,
+                history: readStoredStats(fresh.rawStatsJson).history ?? null,
+              } as unknown as Prisma.InputJsonValue,
               playersJson: (extra.players ?? []) as unknown as Prisma.InputJsonValue,
             },
           });
@@ -594,4 +609,185 @@ export async function getMatchDetail(id: string): Promise<MatchDetail | null> {
   }
 
   return { ...toSummary(row), players: readPlayers(row.playersJson) ?? [], notice };
+}
+
+// ─── Histórico do confronto (Análise Profunda) ───────────────────────────────
+
+export interface MatchHistoryResult {
+  match: MatchSummary;
+  raw: MatchHistoryRaw;
+  /** De onde veio o histórico: provedor real, demonstração ou nada (sem chave/cota). */
+  source: ProviderId | null;
+  fetchedAt: string | null;
+  expiresAt: string | null;
+  /** true = lido do cache (banco ou memória), sem gastar cota. */
+  fromCache: boolean;
+  notice: string | null;
+}
+
+const HISTORY_PARTIAL_TTL_MS = 2 * HOUR;
+const historyMemory = new Map<string, { at: number; value: MatchHistoryResult }>();
+const HISTORY_MEMORY_TTL_MS = 10 * 60_000;
+const HISTORY_MEMORY_MAX = 200;
+
+const emptyHistory = (note: string): MatchHistoryRaw => ({ home: null, away: null, h2h: null, notes: [note] });
+
+function rememberHistory(id: string, value: MatchHistoryResult) {
+  if (historyMemory.size >= HISTORY_MEMORY_MAX) {
+    const oldest = historyMemory.keys().next().value;
+    if (oldest !== undefined) historyMemory.delete(oldest);
+  }
+  historyMemory.set(id, { at: Date.now(), value });
+  return value;
+}
+
+/**
+ * Últimos jogos dos dois times + confronto direto. Ordem de leitura:
+ * memória (10 min) → `rawStatsJson.history` no PostgreSQL (até expirar) → provedor sob teto
+ * de cota → histórico antigo vencido → modo demonstração (jogos MOCK) ou vazio com aviso.
+ */
+export async function getMatchHistory(id: string): Promise<MatchHistoryResult | null> {
+  const mem = historyMemory.get(id);
+  if (mem && Date.now() - mem.at < HISTORY_MEMORY_TTL_MS) return { ...mem.value, fromCache: true };
+
+  const row = await prisma.sportsEventCache.findUnique({ where: { id } });
+  if (!row) return null;
+  const summary = toSummary(row);
+  const stored = readStoredStats(row.rawStatsJson).history ?? null;
+  const fromStored = (notice: string | null): MatchHistoryResult => ({
+    match: summary,
+    raw: stored!.raw,
+    source: row.provider,
+    fetchedAt: stored!.fetchedAt,
+    expiresAt: stored!.expiresAt,
+    fromCache: true,
+    notice,
+  });
+
+  if (stored && Date.parse(stored.expiresAt) > Date.now()) return rememberHistory(id, fromStored(null));
+
+  if (row.provider === "MOCK") {
+    const raw = await new FallbackAdapter(row.sport).getMatchHistory(rowToMatch(row));
+    return rememberHistory(id, {
+      match: summary,
+      raw,
+      source: "MOCK",
+      fetchedAt: new Date().toISOString(),
+      expiresAt: null,
+      fromCache: false,
+      notice: null,
+    });
+  }
+
+  const provider = realProvider(row.sport);
+  if (!provider) {
+    const notice = "Chave do provedor não configurada: histórico recente indisponível.";
+    return stored
+      ? fromStored(notice)
+      : { match: summary, raw: emptyHistory(notice), source: null, fetchedAt: null, expiresAt: null, fromCache: false, notice };
+  }
+
+  let notice: string | null = null;
+  await withLock(`history:${id}`, async () => {
+    const fresh = await prisma.sportsEventCache.findUnique({ where: { id } });
+    if (!fresh) return;
+    const freshStored = readStoredStats(fresh.rawStatsJson);
+    if (freshStored.history && Date.parse(freshStored.history.expiresAt) > Date.now()) return;
+
+    const cap = fresh.sport === "FOOTBALL" ? footballPerDetail() : 2;
+    try {
+      const budget = await createBudget(fresh.sport, cap);
+      if (budget.remaining <= 0) throw new ProviderLimitError("Cota gratuita no limite agora.");
+      const raw = await provider.getMatchHistory(rowToMatch(fresh), budget);
+      const complete = Boolean(raw.home && raw.away && raw.h2h !== null);
+      const ttl = !complete
+        ? HISTORY_PARTIAL_TTL_MS
+        : fresh.status === "FINISHED"
+          ? PAST_FINISHED_TTL_MS
+          : cacheTtlMs();
+      const history: StoredHistory = {
+        raw,
+        fetchedAt: new Date().toISOString(),
+        expiresAt: new Date(Date.now() + ttl).toISOString(),
+      };
+      await prisma.sportsEventCache.update({
+        where: { id },
+        data: { rawStatsJson: { ...freshStored, history } as unknown as Prisma.InputJsonValue },
+      });
+    } catch (err) {
+      if (err instanceof ProviderLimitError) {
+        notice = "Histórico ainda não carregado: limite do plano gratuito atingido. Tente mais tarde.";
+      } else if (err instanceof ProviderError) {
+        notice = "Não foi possível consultar o histórico no provedor agora.";
+      } else {
+        throw err;
+      }
+    }
+  });
+
+  const after = await prisma.sportsEventCache.findUnique({ where: { id } });
+  const history = after ? readStoredStats(after.rawStatsJson).history ?? null : null;
+  const match = after ? toSummary(after) : summary;
+  if (history) {
+    const value: MatchHistoryResult = {
+      match,
+      raw: history.raw,
+      source: (after ?? row).provider,
+      fetchedAt: history.fetchedAt,
+      expiresAt: history.expiresAt,
+      fromCache: false,
+      notice: Date.parse(history.expiresAt) > Date.now() ? null : notice,
+    };
+    return value.notice ? value : rememberHistory(id, value);
+  }
+  return {
+    match,
+    raw: emptyHistory(notice ?? "Histórico indisponível no plano gratuito para este jogo."),
+    source: null,
+    fetchedAt: null,
+    expiresAt: null,
+    fromCache: false,
+    notice,
+  };
+}
+
+// ─── Próximos jogos dos times (só cache, sem gastar cota) ─────────────────────
+
+export interface UpcomingGames {
+  home: MatchSummary[];
+  away: MatchSummary[];
+}
+
+/**
+ * Próximos jogos de cada time do confronto, lidos apenas do `SportsEventCache`
+ * (agenda já sincronizada pelo Radar). Não chama provedor: zero cota.
+ */
+export async function getUpcomingForMatch(match: MatchSummary, limit = 3): Promise<UpcomingGames> {
+  const after = new Date(Math.max(Date.now(), Date.parse(match.startsAt)));
+  const rowsFor = async (team: string) => {
+    const name = normalizeEntityName(team);
+    const rows = await prisma.sportsEventCache.findMany({
+      where: {
+        sport: match.sport,
+        id: { not: match.id },
+        status: "SCHEDULED",
+        startsAt: { gt: after },
+        OR: [{ normalizedHomeTeam: name }, { normalizedAwayTeam: name }],
+      },
+      orderBy: { startsAt: "asc" },
+      take: limit * 2,
+    });
+    // O mesmo jogo pode existir em provedor real e MOCK: prefere o real.
+    const seen = new Set<string>();
+    const out: MatchSummary[] = [];
+    for (const row of rows.sort((a, b) => Number(a.provider === "MOCK") - Number(b.provider === "MOCK"))) {
+      const key = `${row.eventDate}:${row.normalizedHomeTeam}:${row.normalizedAwayTeam}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(toSummary(row));
+    }
+    return out.sort((a, b) => a.startsAt.localeCompare(b.startsAt)).slice(0, limit);
+  };
+  const [home, away] = await Promise.all([rowsFor(match.homeTeam), rowsFor(match.awayTeam)]);
+  return { home, away };
 }
