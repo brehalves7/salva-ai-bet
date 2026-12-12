@@ -270,5 +270,7 @@ Só planos 100% gratuitos: API-Football/API-Sports (100 req/dia, reset 00:00 UTC
 - Avulso sem unidade: cada aposta mostra **% do saldo** (stake ÷ saldo disponível na hora, gravado) e **% do dia** (stake ÷ saldo de ontem + aportes do dia, vivo); sem base o valor é "—". Cálculo em `src/lib/avulso.ts`.
 - Persistência sem schema novo (`src/lib/avulso-server.ts`): aportes em `CrmLog AVULSO_DEPOSIT` e peso em `CrmLog AVULSO_BET`; stake, odd, seleções e retorno seguem em `Bet`/`BetSelection`. Rotas `GET|POST /api/avulso/deposits` e `DELETE /api/avulso/deposits/[id]`; site e bot gravam o peso na mesma transação do bilhete.
 - Trocar Avulso ↔ Banca Definida não apaga aportes, percentuais, saldo inicial nem unidade. Bilhetes anteriores ao Avulso aparecem como "Fora dos aportes".
+- **Revisão (12/12):** Gemini validado com a chave real (futebol e NBA pela rota, com bilhetes sintéticos); resposta inválida, tempo esgotado ou erro que não é da imagem agora passa para o Claude, com 55s divididos entre os provedores.
+- **Revisão (12/12):** cartão Saldo Avulso e comando `saldo` do bot contam só o que está nos aportes; "Fora dos aportes" igual em todas as telas; bilhetes em cartões abaixo de 1280px e cabeçalho sem quebra.
 
 > O antigo "PR #4" (edição de bilhete, seed e testes com dados reais) foi absorvido pela Etapa 1 acima; seed e agregações no banco ficaram como pendências técnicas.

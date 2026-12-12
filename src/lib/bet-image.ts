@@ -221,10 +221,16 @@ const busy = () =>
 const failed = () =>
   new BetImageError("A leitura automática falhou. Tente de novo ou preencha manualmente.", 502, "AI_FAILED");
 
-let anthropicClient: Anthropic | null = null;
-const getAnthropic = () => (anthropicClient ??= new Anthropic({ maxRetries: 1, timeout: 60_000 }));
+/**
+ * Tempo total das tentativas. Fica abaixo do `maxDuration` (60s) da rota e é
+ * dividido entre os provedores: um travado não pode consumir a vez do outro.
+ */
+const TOTAL_TIMEOUT_MS = 55_000;
 
-async function extractWithClaude(data: string, mediaType: BetImageType): Promise<AiTicket> {
+let anthropicClient: Anthropic | null = null;
+const getAnthropic = () => (anthropicClient ??= new Anthropic({ maxRetries: 0 }));
+
+async function extractWithClaude(data: string, mediaType: BetImageType, timeout: number): Promise<AiTicket> {
   let response;
   try {
     response = await getAnthropic().messages.parse({
@@ -241,7 +247,7 @@ async function extractWithClaude(data: string, mediaType: BetImageType): Promise
           ],
         },
       ],
-    });
+    }, { timeout });
   } catch (error) {
     if (error instanceof Anthropic.AuthenticationError || error instanceof Anthropic.PermissionDeniedError) {
       console.error("[bet-image] Chave do Claude inválida:", error.message);
@@ -250,7 +256,8 @@ async function extractWithClaude(data: string, mediaType: BetImageType): Promise
     if (error instanceof Anthropic.RateLimitError) throw busy();
     if (error instanceof Anthropic.BadRequestError) {
       console.error("[bet-image] Claude recusou a requisição:", error.message);
-      throw unreadable();
+      // 400 também cobre saldo insuficiente e parâmetro inválido: só imagem ruim encerra a fila.
+      throw /image/i.test(error.message) ? unreadable() : failed();
     }
     if (error instanceof Anthropic.APIError) console.error(`[bet-image] Erro do Claude ${error.status}:`, error.message);
     else console.error("[bet-image] Falha na leitura (Claude):", error);
@@ -302,7 +309,7 @@ const GEMINI_SCHEMA = {
   required: Object.keys(ticketSchema.shape),
 };
 
-async function extractWithGemini(data: string, mediaType: BetImageType): Promise<AiTicket> {
+async function extractWithGemini(data: string, mediaType: BetImageType, timeout: number): Promise<AiTicket> {
   const model = encodeURIComponent(process.env.GEMINI_MODEL?.trim() || DEFAULT_GEMINI_MODEL);
   let res: Response;
   try {
@@ -330,7 +337,7 @@ async function extractWithGemini(data: string, mediaType: BetImageType): Promise
           maxOutputTokens: 8192,
         },
       }),
-      signal: AbortSignal.timeout(60_000),
+      signal: AbortSignal.timeout(timeout),
     });
   } catch (error) {
     console.error("[bet-image] Falha de rede (Gemini):", error);
@@ -345,11 +352,15 @@ async function extractWithGemini(data: string, mediaType: BetImageType): Promise
     // 400 com chave inválida também cai aqui ("API key not valid").
     if (res.status === 400 && /api key/i.test(detail)) throw unavailable();
     if (res.status === 404) throw unavailable(); // GEMINI_MODEL inexistente/descontinuado
-    if (res.status === 400) throw unreadable();
+    // Só imagem recusada é "ilegível"; os outros 400 (região, parâmetro) passam a vez ao outro provedor.
+    if (res.status === 400 && /image/i.test(detail)) throw unreadable();
     throw failed();
   }
 
-  const body = (await res.json().catch(() => null)) as {
+  // Corpo cortado ou tempo esgotado no meio da resposta é falha do provedor, não da imagem.
+  const body = (await res.json().catch(() => {
+    throw failed();
+  })) as {
     candidates?: { content?: { parts?: { text?: string }[] }; finishReason?: string }[];
     promptFeedback?: { blockReason?: string };
   } | null;
@@ -362,12 +373,12 @@ async function extractWithGemini(data: string, mediaType: BetImageType): Promise
     json = JSON.parse(text);
   } catch {
     console.error("[bet-image] Gemini devolveu JSON inválido (finishReason:", candidate?.finishReason, ")");
-    throw unreadable();
+    throw failed();
   }
   const parsed = ticketSchema.safeParse(json);
   if (!parsed.success) {
     console.error("[bet-image] JSON do Gemini fora do schema:", parsed.error.issues[0]);
-    throw unreadable();
+    throw failed();
   }
   return parsed.data;
 }
@@ -379,11 +390,15 @@ export async function extractBetFromImage(file: File): Promise<ExtractedBetDraft
   const data = Buffer.from(await file.arrayBuffer()).toString("base64");
   const mediaType = file.type as BetImageType;
 
+  const deadline = Date.now() + TOTAL_TIMEOUT_MS;
   let lastError: BetImageError = unavailable();
-  for (const provider of order) {
+  for (const [i, provider] of order.entries()) {
+    const timeout = Math.max(1_000, Math.floor((deadline - Date.now()) / (order.length - i)));
     try {
       const ticket =
-        provider === "gemini" ? await extractWithGemini(data, mediaType) : await extractWithClaude(data, mediaType);
+        provider === "gemini"
+          ? await extractWithGemini(data, mediaType, timeout)
+          : await extractWithClaude(data, mediaType, timeout);
       return toDraft(ticket);
     } catch (error) {
       if (!(error instanceof BetImageError)) throw error;

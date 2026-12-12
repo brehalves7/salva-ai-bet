@@ -1,6 +1,7 @@
 import prisma from "@/lib/prisma";
 import { computeBankrollMetrics, computeTipsterAudit, type AuditVerdict } from "@/lib/metrics";
 import { getUserBets, listBankrolls, toBankrollView } from "@/lib/queries/bets";
+import { avulsoInPlay } from "@/lib/avulso";
 import { formatBRL, formatOdd, formatPercent, formatUnits } from "@/lib/utils";
 import { extractLinkCode } from "@/lib/n8n/identity";
 import { findBankrollByName } from "@/lib/n8n/tipster";
@@ -206,9 +207,11 @@ async function balanceReply(userId: string): Promise<string> {
   const lines = ["*💰 Suas bancas*"];
   for (const b of bankrolls) {
     const m = computeBankrollMetrics(b, bets.filter((bet) => bet.bankrollId === b.id));
+    const inPlay = b.avulso ? avulsoInPlay(b.avulso) : m.pendingStake;
     lines.push(
       `• *${b.name}*${b.tipsterName ? ` (${b.tipsterName})` : ""}: ${formatBRL(m.currentBalance)}` +
-        (m.pendingStake > 0 ? ` · em jogo ${formatBRL(m.pendingStake)}` : "") +
+        (inPlay > 0 ? ` · em jogo ${formatBRL(inPlay)}` : "") +
+        (b.avulso && inPlay > 0 ? ` · livre ${formatBRL(b.avulso.available)}` : "") +
         ` · ROI ${formatPercent(m.roi)}`
     );
   }

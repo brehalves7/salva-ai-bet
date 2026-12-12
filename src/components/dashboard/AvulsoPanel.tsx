@@ -175,7 +175,7 @@ export function AvulsoPanel({ summary }: { summary: AvulsoSummary }) {
             <dt className="text-zinc-500">Apostado hoje</dt>
             <dd className="mt-0.5 font-semibold text-zinc-100">
               {formatBRL(summary.stakedToday)}{" "}
-              <span className="text-amber-400">({formatPct(summary.pctStakedToday)} do dia)</span>
+              <span className="inline-block whitespace-nowrap text-amber-400">({formatPct(summary.pctStakedToday)} do dia)</span>
             </dd>
           </div>
           <div>

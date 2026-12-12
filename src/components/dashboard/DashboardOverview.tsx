@@ -36,7 +36,7 @@ import { SettleBetDialog } from "@/components/bets/SettleBetDialog";
 import { BankrollDialog } from "@/components/bets/BankrollDialog";
 import { BankrollSwitcher } from "@/components/bets/BankrollSwitcher";
 import { STATUS_LABELS } from "@/lib/bet-ui";
-import { formatPct } from "@/lib/avulso";
+import { avulsoInPlay, formatPct } from "@/lib/avulso";
 import { computeBankrollMetrics } from "@/lib/metrics";
 import { ALL_BANKROLLS, type BankrollView, type BetView, type SelectionView } from "@/lib/view-types";
 import {
@@ -257,7 +257,7 @@ function BetActions({
         className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-800 px-2.5 py-1.5 text-[11px] font-medium text-zinc-400 transition-colors hover:text-zinc-100 cursor-pointer"
       >
         <Pencil className="h-3.5 w-3.5" />
-        <span className="sm:hidden xl:inline">Editar</span>
+        <span className="sm:hidden min-[1400px]:inline">Editar</span>
       </button>
       {bet.status === "PENDING" ? (
         <button
@@ -354,11 +354,15 @@ export function DashboardOverview({
   }
 
   const hasBets = bets.length > 0;
+  // No Avulso o cartão de saldo soma só o que está vinculado aos aportes, para
+  // "Aportado + lucro" fechar com o saldo (bilhetes "Fora dos aportes" ficam no ROI).
+  const cardProfit = avulso ? avulso.balance - avulso.totalDeposited : metrics.totalProfit;
+  const cardInPlay = avulso ? avulsoInPlay(avulso) : metrics.pendingStake;
 
   return (
     <div className="space-y-8">
       {/* Header */}
-      <div className="flex flex-col gap-4 border-b border-zinc-800/80 pb-6 lg:flex-row lg:items-center lg:justify-between">
+      <div className="flex flex-col gap-4 border-b border-zinc-800/80 pb-6 xl:flex-row xl:items-center xl:justify-between">
         <div>
           <p className="text-xs font-semibold uppercase tracking-widest text-emerald-400">
             Visão Geral da Banca
@@ -406,7 +410,7 @@ export function DashboardOverview({
           )}
         </div>
 
-        <div className="grid grid-cols-2 gap-2 sm:flex">
+        <div className="grid grid-cols-2 gap-2 whitespace-nowrap sm:flex sm:shrink-0">
           <button
             type="button"
             onClick={() => setNewBetOpen(true)}
@@ -481,19 +485,15 @@ export function DashboardOverview({
             <span
               className={cn(
                 "font-semibold",
-                metrics.totalProfit > 0
-                  ? "text-emerald-400"
-                  : metrics.totalProfit < 0
-                    ? "text-red-400"
-                    : "text-zinc-400"
+                cardProfit > 0 ? "text-emerald-400" : cardProfit < 0 ? "text-red-400" : "text-zinc-400"
               )}
             >
-              {formatBRL(metrics.totalProfit, { showSign: true })}
+              {formatBRL(cardProfit, { showSign: true })}
             </span>
           </div>
-          {metrics.pendingStake > 0 && (
+          {cardInPlay > 0 && (
             <p className="mt-1 text-[11px] text-amber-400 tabular-nums">
-              Em jogo: {formatBRL(metrics.pendingStake)} • Livre:{" "}
+              Em jogo: {formatBRL(cardInPlay)} • Livre:{" "}
               {formatBRL(avulso ? avulso.available : metrics.availableBalance)}
             </p>
           )}
@@ -661,7 +661,7 @@ export function DashboardOverview({
                 className="inline-flex items-center justify-center gap-2 rounded-xl border border-zinc-800 px-4 py-2.5 text-sm font-medium text-zinc-300 transition-colors hover:bg-zinc-800 disabled:opacity-50 cursor-pointer"
               >
                 <Settings2 className="h-4 w-4" />
-                Ajustar saldo e unidade
+                {avulso ? "Configurar banca" : "Ajustar saldo e unidade"}
               </button>
             </div>
           </div>
@@ -681,8 +681,8 @@ export function DashboardOverview({
           </div>
         ) : (
           <>
-            {/* Celular: cartões */}
-            <ul className="divide-y divide-zinc-800/70 md:hidden">
+            {/* Celular e telas médias: cartões (com a lateral aberta a tabela não cabe antes do xl) */}
+            <ul className="divide-y divide-zinc-800/70 xl:hidden">
               {filteredBets.map((bet) => {
                 const primary = bet.selections[0];
                 const isOpen = expanded.has(bet.id) || bet.selections.length === 1;
@@ -740,13 +740,13 @@ export function DashboardOverview({
             </ul>
 
             {/* Desktop: tabela */}
-            <div className="hidden overflow-x-auto md:block">
+            <div className="hidden overflow-x-auto xl:block">
               <table className="w-full text-left text-xs">
                 <thead className="border-b border-zinc-800 bg-zinc-950/60 text-[11px] uppercase tracking-wider text-zinc-500">
                   <tr>
                     <th className="px-5 py-3.5 font-semibold">Evento / Seleções</th>
                     <th className="px-4 py-3.5 font-semibold">Tipo</th>
-                    <th className="hidden px-4 py-3.5 font-semibold lg:table-cell">Canal</th>
+                    <th className="hidden px-4 py-3.5 font-semibold min-[1400px]:table-cell">Canal</th>
                     <th className="px-4 py-3.5 text-right font-semibold">Odd</th>
                     <th className="px-4 py-3.5 text-right font-semibold">Stake</th>
                     <th className="px-4 py-3.5 text-right font-semibold">Resultado</th>
@@ -792,7 +792,7 @@ export function DashboardOverview({
                             </span>
                           </td>
 
-                          <td className="hidden px-4 py-4 lg:table-cell">
+                          <td className="hidden px-4 py-4 min-[1400px]:table-cell">
                             <SourceBadge bet={bet} />
                           </td>
 
@@ -800,12 +800,12 @@ export function DashboardOverview({
                             {formatOdd(bet.totalOdd)}
                           </td>
 
-                          <td className="px-4 py-4 text-right tabular-nums">
+                          <td className="whitespace-nowrap px-4 py-4 text-right tabular-nums">
                             <p className="font-semibold text-zinc-100">{formatBRL(bet.stake)}</p>
                             <StakeWeight bet={bet} bankroll={bankrollOf(bet)} />
                           </td>
 
-                          <td className="px-4 py-4 text-right tabular-nums">
+                          <td className="whitespace-nowrap px-4 py-4 text-right tabular-nums">
                             <ResultCell bet={bet} bankroll={bankrollOf(bet)} />
                           </td>
 

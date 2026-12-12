@@ -207,6 +207,8 @@ export function NewBetDialog({
   const [avulsoAfterDeposit, setAvulsoAfterDeposit] = useState<AvulsoSummary | null>(null);
   const avulso = bankroll?.avulso ? avulsoAfterDeposit ?? bankroll.avulso : null;
   const keptWeight = bet && bet.bankrollId === bankrollId ? bet.avulso ?? null : null;
+  /** Bilhete anterior ao Avulso: editar não o vincula aos aportes, então não há % para mostrar. */
+  const outsideDeposits = Boolean(avulso && bet && bet.bankrollId === bankrollId && !bet.avulso);
   const [selections, setSelections] = useState<SelectionDraft[]>(() =>
     bet && bet.selections.length > 0
       ? bet.selections.map(selectionFromView)
@@ -544,10 +546,12 @@ export function NewBetDialog({
             </div>
             <div>
               <dt className="text-zinc-500">{avulso ? "Peso da aposta" : "Unidades"}</dt>
-              {avulso ? (
+              {outsideDeposits ? (
+                <dd className="font-semibold text-zinc-400">Fora dos aportes</dd>
+              ) : avulso ? (
                 <dd className="font-semibold text-amber-400 tabular-nums">
-                  {formatPct(pctAvailable)} do saldo
-                  <span className="ml-1 text-[11px] font-normal text-zinc-500">({formatPct(pctDay)} do dia)</span>
+                  <span className="mr-1 inline-block whitespace-nowrap">{formatPct(pctAvailable)} do saldo</span>
+                  <span className="inline-block whitespace-nowrap text-[11px] font-normal text-zinc-500">({formatPct(pctDay)} do dia)</span>
                 </dd>
               ) : (
                 <dd className="font-semibold text-amber-400 tabular-nums">
@@ -636,7 +640,9 @@ export function NewBetDialog({
           </select>
           {isEdit && bet && bankrollId !== bet.bankrollId && (
             <p className="mt-1 text-[11px] text-amber-400">
-              O bilhete sai da banca atual e as unidades são recalculadas pela unidade da nova banca.
+              {avulso
+                ? "O bilhete sai da banca atual e passa a contar em % dos seus aportes."
+                : "O bilhete sai da banca atual e as unidades são recalculadas pela unidade da nova banca."}
             </p>
           )}
         </div>
@@ -1022,10 +1028,12 @@ function ImageDraftBanner({ draft, onReread }: { draft: ExtractedBetDraft; onRer
       )}
     >
       <div className="flex items-start justify-between gap-3">
-        <p className="flex items-center gap-1.5 font-semibold text-zinc-100">
-          <ScanText className="h-4 w-4 text-emerald-400" />
+        <p className="flex items-start gap-1.5 font-semibold text-zinc-100">
+          <ScanText className="h-4 w-4 shrink-0 text-emerald-400" />
+          <span>
           Lido do print: <span className="tabular-nums">{draft.legs.length}</span> seleç{draft.legs.length === 1 ? "ão" : "ões"} · {sports.join(" + ")}
           {draft.bookmaker ? ` · ${draft.bookmaker}` : ""}
+          </span>
         </p>
         <button
           type="button"

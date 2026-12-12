@@ -115,9 +115,13 @@ export function summarizeAvulso(
   };
 }
 
+/** Stake das apostas vinculadas ainda abertas (as "Fora dos aportes" não entram). */
+export const avulsoInPlay = (summary: AvulsoSummary) => cents(summary.balance - summary.available);
+
 /** "33,3% do saldo · 2,0% do dia" (ou aviso quando não há base). */
 export function formatWeight(weight: AvulsoBetWeight | null): string {
-  if (!weight) return "Sem aporte vinculado";
+  if (!weight) return "Fora dos aportes";
+  if (weight.pctAvailable === null && weight.pctDay === null) return "sem saldo de aporte";
   return `${formatPct(weight.pctAvailable)} do saldo · ${formatPct(weight.pctDay)} do dia`;
 }
 
