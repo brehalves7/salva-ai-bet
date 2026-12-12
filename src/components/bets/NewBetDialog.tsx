@@ -225,6 +225,14 @@ export function NewBetDialog({
   const [mode, setMode] = useState<"image" | "form">(startWithImage && !bet ? "image" : "form");
   const [showImport, setShowImport] = useState(false);
   const [imageDraft, setImageDraft] = useState<ExtractedBetDraft | null>(null);
+  /** Motivo de a leitura do print não ter dado certo (o formulário manual fica aberto). */
+  const [importNotice, setImportNotice] = useState<string | null>(null);
+
+  function importFailed(message: string) {
+    setImportNotice(message);
+    setShowImport(false);
+    setMode("form");
+  }
 
   const isBuilder = betBuilder && selections.length >= 2;
 
@@ -332,6 +340,7 @@ export function NewBetDialog({
     setTotalOddInput(keepTotal ? numberToInput(draft.totalOdd) : "");
     setBookmaker(draft.bookmaker ?? "");
     setImageDraft(draft);
+    setImportNotice(null);
     setShowImport(false);
     setMode("form");
     setError(null);
@@ -344,6 +353,7 @@ export function NewBetDialog({
 
   function reset() {
     setImageDraft(null);
+    setImportNotice(null);
     setShowImport(false);
     setMode(startWithImage ? "image" : "form");
     setSelections([emptySelection()]);
@@ -549,10 +559,16 @@ export function NewBetDialog({
       }
     >
       {!isEdit && mode === "image" && (
-        <ImageBetImport large onDraft={applyDraft} onManual={() => setMode("form")} />
+        <ImageBetImport large onDraft={applyDraft} onFailed={importFailed} onManual={() => setMode("form")} />
       )}
       {!isEdit && mode === "form" && (
         <div className="mb-5">
+          {importNotice && !imageDraft && (
+            <p className="mb-3 flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-xs text-amber-300">
+              <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+              <span>{importNotice} O formulário manual está aberto abaixo.</span>
+            </p>
+          )}
           {imageDraft ? (
             <ImageDraftBanner draft={imageDraft} onReread={() => setShowImport(true)} />
           ) : !showImport ? (
@@ -569,7 +585,7 @@ export function NewBetDialog({
           ) : null}
           {showImport && (
             <div className="mt-3">
-              <ImageBetImport onDraft={applyDraft} />
+              <ImageBetImport onDraft={applyDraft} onFailed={importFailed} />
             </div>
           )}
         </div>

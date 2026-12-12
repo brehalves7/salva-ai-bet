@@ -260,4 +260,10 @@ Só planos 100% gratuitos: API-Football/API-Sports (100 req/dia, reset 00:00 UTC
 - Painel: botão **Salvar por print** (abre direto no upload/foto/Ctrl+V) e atalho "Tem o print?" no Nova Aposta; `POST /api/bets` aceita `fromImage` e grava `mediaType IMAGE`.
 - Funil Free: `PlayStyleDialog` (auto para FREE/TRIAL que não respondeu) + `PUT /api/onboarding/style` (`AVULSO` → saldo 0 e 1u = entrada típica; `BANCA` → saldo = banca e 1u = stake; `SKIP`), escolha em `CrmLog ONBOARDING_STYLE`, chip "Estilo de jogo · alterar" no painel. Sem mudança de schema nem `db push`.
 
+### Leitura por imagem com Gemini (Google AI Studio) ✅ (2026-12-12)
+- `src/lib/bet-image.ts`: provedor Gemini via REST `generateContent` (`GEMINI_API_KEY`, `GEMINI_MODEL` opcional, padrão `gemini-3.5-flash-lite`, nível gratuito) com JSON mode + `responseSchema` e validação Zod do mesmo schema do Claude (esporte, jogo, mercado, linha, odd, stake, casa, pernas NBA pontos/rebotes/assistências/PRA).
+- Ordem: Gemini primeiro (ou `BET_IMAGE_PROVIDER=anthropic`); com as duas chaves, o outro provedor tenta quando o primeiro falha, bate limite (429) ou a chave/modelo é inválido. Imagem ilegível não troca de provedor.
+- Sem chave válida, limite ou falha: resposta 503/429/422/502 com `code`, e o modal abre o formulário manual com o aviso (não fica preso na tela do print).
+- `.env.example`: `GEMINI_API_KEY` (grátis no AI Studio) e `GEMINI_MODEL` ao lado de `ANTHROPIC_API_KEY`/`ANTHROPIC_MODEL`. Sem schema novo nem `db push`.
+
 > O antigo "PR #4" (edição de bilhete, seed e testes com dados reais) foi absorvido pela Etapa 1 acima; seed e agregações no banco ficaram como pendências técnicas.

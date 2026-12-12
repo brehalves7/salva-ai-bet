@@ -11,21 +11,42 @@ import {
 } from "@/lib/bet-image-types";
 
 /**
- * Leitura de bilhete por imagem/print (Futebol e NBA) com a API do Claude.
+ * Leitura de bilhete por imagem/print (Futebol e NBA) com IA.
+ *
+ * Provedores (mesmo schema de saída e mesmo rascunho):
+ * - Gemini (`GEMINI_API_KEY`, Google AI Studio): início gratuito/econômico, padrão.
+ * - Claude (`ANTHROPIC_API_KEY`): opção paga para escalar.
+ * `BET_IMAGE_PROVIDER` ("gemini" | "anthropic") escolhe o primeiro; se ele
+ * falhar ou bater limite e o outro tiver chave, o outro tenta. Sem nenhuma
+ * chave a rota responde 503 e o painel segue no manual.
  *
  * A IA só extrai: o resultado volta como rascunho para o formulário de
- * revisão, e o usuário confirma antes de gravar (POST /api/bets). Sem chave
- * (`ANTHROPIC_API_KEY`) a rota responde 503 e o painel segue no manual.
+ * revisão, e o usuário confirma antes de gravar (POST /api/bets).
  *
  * Metadados de NBA (estatística, direção, linha) não ganham colunas novas:
  * viram `sport: "Basquete"`, `playerName`, `marketCategory: JOGADORES`,
  * `market` descritivo ("Pontos: Mais de 24.5") e `lineValue`.
  */
 
-const DEFAULT_MODEL = "claude-opus-5-5";
+const DEFAULT_ANTHROPIC_MODEL = "claude-opus-5-5";
+/** Modelo atual com nível gratuito na API do Gemini (o 2.5 Flash está sendo redirecionado). */
+const DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite";
+
+type Provider = "gemini" | "anthropic";
+
+const hasKey = (name: string) => Boolean(process.env[name]?.trim());
+
+/** Provedores com chave, na ordem de tentativa. */
+function providerOrder(): Provider[] {
+  const available: Provider[] = [];
+  if (hasKey("GEMINI_API_KEY")) available.push("gemini");
+  if (hasKey("ANTHROPIC_API_KEY")) available.push("anthropic");
+  const preferred = process.env.BET_IMAGE_PROVIDER?.trim().toLowerCase();
+  return preferred === "anthropic" || preferred === "claude" ? available.reverse() : available;
+}
 
 export function isBetImageAiConfigured(): boolean {
-  return Boolean(process.env.ANTHROPIC_API_KEY?.trim());
+  return providerOrder().length > 0;
 }
 
 export class BetImageError extends Error {
@@ -191,24 +212,23 @@ function toDraft(ticket: AiTicket): ExtractedBetDraft {
 
 // ─── Chamada à IA ──────────────────────────────────────────────────────────────
 
-let client: Anthropic | null = null;
-const getClient = () => (client ??= new Anthropic({ maxRetries: 1, timeout: 60_000 }));
+const unavailable = () =>
+  new BetImageError("Leitura automática indisponível no momento. Preencha a aposta manualmente.", 503, "AI_UNAVAILABLE");
+const unreadable = () =>
+  new BetImageError("Não consegui ler esta imagem. Tente outro print ou preencha manualmente.", 422, "AI_UNREADABLE");
+const busy = () =>
+  new BetImageError("Limite da leitura automática atingido. Tente de novo em instantes ou preencha manualmente.", 429, "AI_BUSY");
+const failed = () =>
+  new BetImageError("A leitura automática falhou. Tente de novo ou preencha manualmente.", 502, "AI_FAILED");
 
-export async function extractBetFromImage(file: File): Promise<ExtractedBetDraft> {
-  if (!isBetImageAiConfigured()) {
-    throw new BetImageError(
-      "Leitura automática indisponível no momento. Preencha a aposta manualmente.",
-      503,
-      "AI_UNAVAILABLE"
-    );
-  }
+let anthropicClient: Anthropic | null = null;
+const getAnthropic = () => (anthropicClient ??= new Anthropic({ maxRetries: 1, timeout: 60_000 }));
 
-  const data = Buffer.from(await file.arrayBuffer()).toString("base64");
-
+async function extractWithClaude(data: string, mediaType: BetImageType): Promise<AiTicket> {
   let response;
   try {
-    response = await getClient().messages.parse({
-      model: process.env.ANTHROPIC_MODEL?.trim() || DEFAULT_MODEL,
+    response = await getAnthropic().messages.parse({
+      model: process.env.ANTHROPIC_MODEL?.trim() || DEFAULT_ANTHROPIC_MODEL,
       max_tokens: 8000,
       system: SYSTEM_PROMPT,
       output_config: { effort: "medium", format: zodOutputFormat(ticketSchema) },
@@ -216,7 +236,7 @@ export async function extractBetFromImage(file: File): Promise<ExtractedBetDraft
         {
           role: "user",
           content: [
-            { type: "image", source: { type: "base64", media_type: file.type as BetImageType, data } },
+            { type: "image", source: { type: "base64", media_type: mediaType, data } },
             { type: "text", text: "Extraia o bilhete desta imagem." },
           ],
         },
@@ -224,27 +244,153 @@ export async function extractBetFromImage(file: File): Promise<ExtractedBetDraft
     });
   } catch (error) {
     if (error instanceof Anthropic.AuthenticationError || error instanceof Anthropic.PermissionDeniedError) {
-      console.error("[bet-image] Chave da IA inválida:", error.message);
-      throw new BetImageError("Leitura automática indisponível no momento. Preencha manualmente.", 503, "AI_UNAVAILABLE");
+      console.error("[bet-image] Chave do Claude inválida:", error.message);
+      throw unavailable();
     }
-    if (error instanceof Anthropic.RateLimitError) {
-      throw new BetImageError("Muitas leituras ao mesmo tempo. Tente de novo em instantes.", 429, "AI_BUSY");
-    }
+    if (error instanceof Anthropic.RateLimitError) throw busy();
     if (error instanceof Anthropic.BadRequestError) {
-      console.error("[bet-image] Requisição recusada:", error.message);
-      throw new BetImageError("Não consegui ler esta imagem. Tente outro print ou preencha manualmente.", 422, "AI_UNREADABLE");
+      console.error("[bet-image] Claude recusou a requisição:", error.message);
+      throw unreadable();
     }
-    if (error instanceof Anthropic.APIError) {
-      console.error(`[bet-image] Erro da IA ${error.status}:`, error.message);
-    } else {
-      console.error("[bet-image] Falha na leitura:", error);
-    }
-    throw new BetImageError("A leitura automática falhou. Tente de novo ou preencha manualmente.", 502, "AI_FAILED");
+    if (error instanceof Anthropic.APIError) console.error(`[bet-image] Erro do Claude ${error.status}:`, error.message);
+    else console.error("[bet-image] Falha na leitura (Claude):", error);
+    throw failed();
+  }
+  if (response.stop_reason === "refusal" || !response.parsed_output) throw unreadable();
+  return response.parsed_output;
+}
+
+// Gemini: REST generateContent com JSON mode + responseSchema (subconjunto OpenAPI).
+const str = { type: "STRING" } as const;
+const nStr = { type: "STRING", nullable: true } as const;
+const nNum = { type: "NUMBER", nullable: true } as const;
+const enumOf = (values: readonly string[], nullable = false) => ({ type: "STRING", enum: [...values], nullable });
+
+const GEMINI_SCHEMA = {
+  type: "OBJECT",
+  properties: {
+    isBetTicket: { type: "BOOLEAN" },
+    bookmaker: nStr,
+    stake: nNum,
+    totalOdd: nNum,
+    isBetBuilder: { type: "BOOLEAN" },
+    legs: {
+      type: "ARRAY",
+      items: {
+        type: "OBJECT",
+        properties: {
+          sport: enumOf(legSchema.shape.sport.options),
+          league: nStr,
+          matchName: str,
+          homeTeam: nStr,
+          awayTeam: nStr,
+          teamName: nStr,
+          playerName: nStr,
+          marketCategory: enumOf(legSchema.shape.marketCategory.options),
+          market: str,
+          nbaStat: enumOf(legSchema.shape.nbaStat.unwrap().options, true),
+          direction: enumOf(legSchema.shape.direction.unwrap().options, true),
+          line: nNum,
+          odd: nNum,
+          status: enumOf(legSchema.shape.status.unwrap().options, true),
+        },
+        required: Object.keys(legSchema.shape),
+      },
+    },
+    warnings: { type: "ARRAY", items: str },
+  },
+  required: Object.keys(ticketSchema.shape),
+};
+
+async function extractWithGemini(data: string, mediaType: BetImageType): Promise<AiTicket> {
+  const model = encodeURIComponent(process.env.GEMINI_MODEL?.trim() || DEFAULT_GEMINI_MODEL);
+  let res: Response;
+  try {
+    res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-goog-api-key": process.env.GEMINI_API_KEY!.trim(),
+      },
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] },
+        contents: [
+          {
+            role: "user",
+            parts: [
+              { inlineData: { mimeType: mediaType, data } },
+              { text: "Extraia o bilhete desta imagem." },
+            ],
+          },
+        ],
+        generationConfig: {
+          responseMimeType: "application/json",
+          responseSchema: GEMINI_SCHEMA,
+          temperature: 0,
+          maxOutputTokens: 8192,
+        },
+      }),
+      signal: AbortSignal.timeout(60_000),
+    });
+  } catch (error) {
+    console.error("[bet-image] Falha de rede (Gemini):", error);
+    throw failed();
   }
 
-  if (response.stop_reason === "refusal" || !response.parsed_output) {
-    throw new BetImageError("Não consegui ler esta imagem. Tente outro print ou preencha manualmente.", 422, "AI_UNREADABLE");
+  if (!res.ok) {
+    const detail = (await res.text().catch(() => "")).slice(0, 300);
+    console.error(`[bet-image] Erro do Gemini ${res.status}:`, detail);
+    if (res.status === 429) throw busy();
+    if (res.status === 401 || res.status === 403) throw unavailable();
+    // 400 com chave inválida também cai aqui ("API key not valid").
+    if (res.status === 400 && /api key/i.test(detail)) throw unavailable();
+    if (res.status === 404) throw unavailable(); // GEMINI_MODEL inexistente/descontinuado
+    if (res.status === 400) throw unreadable();
+    throw failed();
   }
 
-  return toDraft(response.parsed_output);
+  const body = (await res.json().catch(() => null)) as {
+    candidates?: { content?: { parts?: { text?: string }[] }; finishReason?: string }[];
+    promptFeedback?: { blockReason?: string };
+  } | null;
+  const candidate = body?.candidates?.[0];
+  const text = candidate?.content?.parts?.map((p) => p.text ?? "").join("") ?? "";
+  if (!text || body?.promptFeedback?.blockReason) throw unreadable();
+
+  let json: unknown;
+  try {
+    json = JSON.parse(text);
+  } catch {
+    console.error("[bet-image] Gemini devolveu JSON inválido (finishReason:", candidate?.finishReason, ")");
+    throw unreadable();
+  }
+  const parsed = ticketSchema.safeParse(json);
+  if (!parsed.success) {
+    console.error("[bet-image] JSON do Gemini fora do schema:", parsed.error.issues[0]);
+    throw unreadable();
+  }
+  return parsed.data;
+}
+
+export async function extractBetFromImage(file: File): Promise<ExtractedBetDraft> {
+  const order = providerOrder();
+  if (order.length === 0) throw unavailable();
+
+  const data = Buffer.from(await file.arrayBuffer()).toString("base64");
+  const mediaType = file.type as BetImageType;
+
+  let lastError: BetImageError = unavailable();
+  for (const provider of order) {
+    try {
+      const ticket =
+        provider === "gemini" ? await extractWithGemini(data, mediaType) : await extractWithClaude(data, mediaType);
+      return toDraft(ticket);
+    } catch (error) {
+      if (!(error instanceof BetImageError)) throw error;
+      lastError = error;
+      // Imagem ilegível não melhora trocando de provedor; limite, chave ou falha sim.
+      if (error.code === "AI_UNREADABLE") break;
+    }
+  }
+  throw lastError;
 }

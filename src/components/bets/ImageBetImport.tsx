@@ -21,11 +21,14 @@ type Availability = "checking" | "on" | "off";
 export function ImageBetImport({
   onDraft,
   onManual,
+  onFailed,
   large = false,
 }: {
   onDraft: (draft: ExtractedBetDraft) => void;
   /** Some o cartão e segue no preenchimento manual. */
   onManual?: () => void;
+  /** Leitura falhou (sem chave, limite, ilegível): quem chama abre o formulário manual. */
+  onFailed?: (message: string) => void;
   large?: boolean;
 }) {
   const inputRef = useRef<HTMLInputElement>(null);
@@ -71,22 +74,28 @@ export function ImageBetImport({
         const res = await fetch("/api/bets/extract-image", { method: "POST", body: form });
         if (!res.ok) {
           if (res.status === 503) setAvailability("off");
-          setError(await readApiError(res, "Não consegui ler o print. Preencha manualmente."));
+          const message = await readApiError(res, "Não consegui ler o print. Preencha manualmente.");
+          setError(message);
+          onFailed?.(message);
           return;
         }
         const { draft } = (await res.json()) as { draft: ExtractedBetDraft };
         if (!draft.isBetTicket) {
-          setError("Não encontrei um bilhete de aposta nesta imagem. Tente outro print ou preencha manualmente.");
+          const message = "Não encontrei um bilhete de aposta nesta imagem. Tente outro print ou preencha manualmente.";
+          setError(message);
+          onFailed?.(message);
           return;
         }
         onDraft(draft);
       } catch {
-        setError("Falha de conexão. Verifique a internet e tente novamente.");
+        const message = "Falha de conexão. Verifique a internet e tente novamente.";
+        setError(message);
+        onFailed?.(message);
       } finally {
         setReading(false);
       }
     },
-    [onDraft, reading]
+    [onDraft, onFailed, reading]
   );
 
   // Ctrl+V / colar imagem em qualquer lugar do modal.
