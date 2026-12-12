@@ -1,12 +1,12 @@
 <!-- handoff: pendente -->
-# Status — Salva Aí Bet  (atualizado em 12/12/2026 18:10 BRT)
+# Status — Salva Aí Bet  (atualizado em 12/12/2026 19:14 BRT)
 
 ## Objetivo atual
 Nenhuma tarefa de código aberta. Leitura por Gemini validada com a chave real e modo Avulso (%) revisado no site e no bot.
 
 ## O que já foi feito (com arquivos e commits)
 - a53d0fa: Avulso por porcentagem. fd70e05: leitura de print com Gemini como padrão. 8ef52ea: aposta por imagem e funil Free.
-- Gemini validado com a chave real: formato novo da chave aceito no header `x-goog-api-key`, `gemini-3.5-flash-lite` leu bilhetes sintéticos de futebol e NBA pela rota (1,6 a 3,7 s) e recusou imagem que não é bilhete.
+- 40cfd78 (master, já no GitHub): os itens abaixo. Gemini validado com a chave real: formato novo da chave aceito no header `x-goog-api-key`, `gemini-3.5-flash-lite` leu bilhetes sintéticos de futebol e NBA pela rota (1,6 a 3,7 s) e recusou imagem que não é bilhete.
 - `src/lib/bet-image.ts`: tempo dividido entre provedores (55 s no total) e falha/JSON inválido/erro 400 que não é da imagem passa para o outro provedor.
 - Troca automática testada com Claude simulado (não há `ANTHROPIC_API_KEY`); sem provedor, o modal abre o formulário manual.
 - Avulso: cartão de saldo fecha com os aportes (`avulsoInPlay` em `src/lib/avulso.ts`), "Fora dos aportes" igual em todas as telas, bot `saldo` com "livre", cabeçalho e lista de bilhetes sem quebra até 1280px (`DashboardOverview.tsx`, `NewBetDialog.tsx`, `AvulsoPanel.tsx`, `src/lib/n8n/commands.ts`).
