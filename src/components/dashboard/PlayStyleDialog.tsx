@@ -9,7 +9,7 @@ import { parseDecimal, readApiError } from "@/lib/bet-ui";
 import type { PlayStyle, PlayStyleView } from "@/lib/onboarding";
 import { cn, formatBRL } from "@/lib/utils";
 
-const DAILY_CHIPS = [30, 50, 100];
+const DEPOSIT_CHIPS = [30, 50, 100];
 const UNIT_CHIPS = [10, 20, 30];
 
 const toInput = (n: number) => String(n).replace(".", ",");
@@ -35,11 +35,12 @@ export function PlayStyleDialog({
 }) {
   const router = useRouter();
   const [style, setStyle] = useState<PlayStyle | null>(current?.style ?? null);
-  const [daily, setDaily] = useState(current?.style === "AVULSO" ? toInput(unitValue) : "30");
+  const [deposit, setDeposit] = useState("");
+  // Voltando do Avulso, a configuração da Banca Definida continua guardada: já vem preenchida.
   const [bankrollAmount, setBankrollAmount] = useState(
-    current?.style === "BANCA" ? toInput(initialBalance) : "300"
+    current?.style && initialBalance > 0 ? toInput(initialBalance) : "300"
   );
-  const [unit, setUnit] = useState(current?.style === "BANCA" ? toInput(unitValue) : "10");
+  const [unit, setUnit] = useState(current?.style && initialBalance > 0 ? toInput(unitValue) : "10");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -72,11 +73,15 @@ export function PlayStyleDialog({
 
   function confirm() {
     if (style === "AVULSO") {
-      const typicalStake = parseDecimal(daily);
-      if (!typicalStake || typicalStake <= 0) return setError("Informe quanto costuma apostar por dia.");
+      const firstDeposit = parseDecimal(deposit);
+      if (deposit.trim() && (firstDeposit === null || firstDeposit <= 0)) {
+        return setError("Aporte inválido. Informe um valor ou deixe em branco.");
+      }
       void save(
-        { style, typicalStake },
-        `Estilo Avulso salvo. 1u = ${formatBRL(typicalStake)}; o painel mostra seu resultado acumulado.`
+        { style, firstDeposit },
+        firstDeposit
+          ? `Avulso ativo com aporte de ${formatBRL(firstDeposit)}. As apostas contam em %.`
+          : "Avulso ativo. Adicione um aporte no painel para as apostas contarem em %."
       );
     } else if (style === "BANCA") {
       if (!amount || amount <= 0) return setError("Informe o valor da sua banca.");
@@ -131,7 +136,7 @@ export function PlayStyleDialog({
             onClick={() => setStyle("AVULSO")}
             icon={<CalendarDays className="h-5 w-5" />}
             title="Avulso"
-            text="Aposto por dia ou ocasião, sem banca fechada. Hoje R$ 30, outro dia R$ 50."
+            text="Coloco dinheiro por dia ou ocasião, às vezes mais de uma vez. Hoje R$ 30 e depois mais R$ 20."
           />
           <StyleCard
             active={style === "BANCA"}
@@ -144,19 +149,21 @@ export function PlayStyleDialog({
 
         {style === "AVULSO" && (
           <div className="rounded-xl border border-zinc-800 bg-zinc-950/40 p-3">
-            <label className={labelClass} htmlFor="ps-daily">
-              Quanto costuma entrar por dia? (vira sua unidade, 1u)
+            <label className={labelClass} htmlFor="ps-deposit">
+              Quanto você está colocando agora? (opcional)
             </label>
-            <Chips values={DAILY_CHIPS} current={parseDecimal(daily)} onPick={(v) => setDaily(toInput(v))} />
+            <Chips values={DEPOSIT_CHIPS} current={parseDecimal(deposit)} onPick={(v) => setDeposit(toInput(v))} />
             <input
-              id="ps-daily"
+              id="ps-deposit"
               className={cn(inputClass, "mt-2 tabular-nums")}
               inputMode="decimal"
-              value={daily}
-              onChange={(e) => setDaily(e.target.value)}
+              placeholder="Ex.: 30,00"
+              value={deposit}
+              onChange={(e) => setDeposit(e.target.value)}
             />
             <p className="mt-2 text-[11px] text-zinc-500">
-              Sem saldo fixo: o painel mostra o resultado acumulado das suas apostas. Cada aposta pode ter qualquer valor.
+              Sem unidade fixa: cada aposta vira uma % do seu saldo na hora. Colocou mais dinheiro no mesmo dia? É só
+              adicionar outro aporte no painel. Trocar de estilo não apaga aportes nem apostas.
             </p>
           </div>
         )}

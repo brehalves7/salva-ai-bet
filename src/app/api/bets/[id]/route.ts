@@ -13,6 +13,7 @@ import {
 } from "@/lib/bets";
 import { betBodySchema, parseJsonBody } from "@/lib/bet-input";
 import { calculateUnits, classifyBetType } from "@/lib/utils";
+import { getAvulsoBankrollId, hasBetWeight, lockAvulso, removeBetWeight, saveBetWeight } from "@/lib/avulso-server";
 
 async function findOwnedBet(id: string, userId: string) {
   return prisma.bet.findFirst({ where: { id, userId }, include: betInclude });
@@ -90,6 +91,11 @@ export async function PATCH(req: NextRequest, ctx: RouteContext<"/api/bets/[id]"
     }
 
     const bet = await prisma.$transaction(async (tx) => {
+      await lockAvulso(tx, user.id);
+      const avulsoId = await getAvulsoBankrollId(user.id, tx);
+      const isAvulso = avulsoId === bankroll.id;
+      const moved = bankroll.id !== existing.bankrollId;
+      if (isAvulso) data.units = null;
       if (newSelections) {
         await tx.betSelection.deleteMany({ where: { betId: id } });
         data.selections = { create: newSelections };
@@ -99,6 +105,10 @@ export async function PATCH(req: NextRequest, ctx: RouteContext<"/api/bets/[id]"
         data.profit = new Prisma.Decimal(round2(existing.returnAmount.toNumber() - stake));
       }
       await tx.bet.update({ where: { id }, data });
+      // Editar bilhete anterior ao Avulso não o puxa para os aportes de agora.
+      if (await hasBetWeight(tx, user.id, id) ? isAvulso || !moved : isAvulso && moved) {
+        await saveBetWeight(tx, user.id, id, stake);
+      } else if (moved) await removeBetWeight(tx, user.id, id);
 
       // Meio Green/Red definido manualmente (sem perna "meio") não pode ser
       // sobrescrito pelo cálculo das pernas: recalcula só os valores.

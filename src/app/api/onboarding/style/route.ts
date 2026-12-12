@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { Prisma } from "@prisma/client";
 import prisma from "@/lib/prisma";
 import { jsonError, requireApiUser } from "@/lib/api-session";
+import { addDeposit, getAvulsoBankrollId, lockAvulso } from "@/lib/avulso-server";
 import { ONBOARDING_EVENT, getPlayStyle, playStyleSchema } from "@/lib/onboarding";
 
 /** GET /api/onboarding/style — estilo de jogo atual (null se nunca respondeu). */
@@ -12,12 +13,12 @@ export async function GET(req: NextRequest) {
 }
 
 /**
- * PUT /api/onboarding/style — grava o estilo e ajusta a banca padrão:
- * - AVULSO { typicalStake }: saldo inicial 0 (o painel mostra só o resultado
- *   acumulado) e 1u = a entrada típica do dia.
- * - BANCA { bankrollAmount, unitValue }: saldo inicial = banca, 1u = stake.
+ * PUT /api/onboarding/style — grava o estilo de jogo:
+ * - AVULSO { firstDeposit? }: sem unidade; aportes e % no banco. Saldo inicial e
+ *   unidade da banca ficam intactos para quando voltar à Banca Definida.
+ * - BANCA { bankrollAmount, unitValue }: saldo inicial = banca, 1u = stake
+ *   (as unidades das apostas da banca são recalculadas). Os aportes do Avulso continuam salvos.
  * - SKIP: só registra que pulou (pode escolher depois).
- * As unidades das apostas já salvas na banca são recalculadas pelo novo 1u.
  */
 export async function PUT(req: NextRequest) {
   const session = await requireApiUser(req.headers);
@@ -30,29 +31,36 @@ export async function PUT(req: NextRequest) {
 
   try {
     await prisma.$transaction(async (tx) => {
-      if (input.style !== "SKIP") {
-        const bankroll = await tx.bankroll.findFirst({
-          where: { userId },
-          orderBy: [{ isDefault: "desc" }, { createdAt: "asc" }],
+      await lockAvulso(tx, userId);
+      const bankroll = await tx.bankroll.findFirst({
+        where: { userId },
+        orderBy: [{ isDefault: "desc" }, { createdAt: "asc" }],
+      });
+      const avulsoBankrollId = (await getAvulsoBankrollId(userId, tx)) ?? bankroll?.id ?? null;
+
+      if (input.style === "BANCA" && bankroll) {
+        await tx.bankroll.update({
+          where: { id: bankroll.id },
+          data: {
+            initialBalance: new Prisma.Decimal(input.bankrollAmount),
+            unitValue: new Prisma.Decimal(input.unitValue),
+          },
         });
-        if (bankroll) {
-          const initialBalance = input.style === "BANCA" ? input.bankrollAmount : 0;
-          const unitValue = input.style === "BANCA" ? input.unitValue : input.typicalStake;
-          await tx.bankroll.update({
-            where: { id: bankroll.id },
-            data: {
-              initialBalance: new Prisma.Decimal(initialBalance),
-              unitValue: new Prisma.Decimal(unitValue),
-            },
-          });
-          await tx.$executeRaw`UPDATE "Bet" SET "units" = ROUND("stake" / ${unitValue}::numeric, 2) WHERE "bankrollId" = ${bankroll.id}`;
-        }
+        await tx.$executeRaw`UPDATE "Bet" SET "units" = ROUND("stake" / ${input.unitValue}::numeric, 2) WHERE "bankrollId" = ${bankroll.id}`;
+      }
+      if (input.style === "AVULSO" && input.firstDeposit) {
+        await addDeposit(tx, userId, Math.round(input.firstDeposit * 100) / 100);
       }
       await tx.crmLog.create({
         data: {
           userId,
           event: ONBOARDING_EVENT,
-          metadata: input.style === "SKIP" ? { style: null, skipped: true } : { ...input },
+          metadata:
+            input.style === "SKIP"
+              ? { style: null, skipped: true }
+              : input.style === "AVULSO"
+                ? { style: "AVULSO", bankrollId: avulsoBankrollId }
+                : { ...input },
         },
       });
     });

@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import type { BetStatus } from "@prisma/client";
 import { AlertTriangle, CheckCircle2, Loader2, Trash2 } from "lucide-react";
+import { formatWeight } from "@/lib/avulso";
 import { Modal, inputClass, labelClass } from "@/components/bets/Modal";
 import {
   BET_TYPE_LABELS,
@@ -245,7 +246,7 @@ export function SettleBetDialog({
       onClose={onClose}
       busy={busy !== null}
       title={isSettled ? "Corrigir liquidação" : "Liquidar bilhete"}
-      description={`${BET_TYPE_LABELS[bet.type]} • ${formatOdd(bet.totalOdd)} • Stake ${formatBRL(bet.stake)} (${formatUnits(bet.units)})`}
+      description={`${BET_TYPE_LABELS[bet.type]} • ${formatOdd(bet.totalOdd)} • Stake ${formatBRL(bet.stake)} (${bankroll.avulso ? formatWeight(bet.avulso ?? null) : formatUnits(bet.units)})`}
       footer={
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div className="text-xs">
@@ -275,11 +276,9 @@ export function SettleBetDialog({
                     <span className="text-zinc-500">
                       Lucro{" "}
                       <strong className={preview.profit >= 0 ? "text-emerald-400" : "text-red-400"}>
-                        {formatBRL(preview.profit, { showSign: true })} (
-                        {formatUnits(bankroll.unitValue > 0 ? preview.profit / bankroll.unitValue : 0, {
-                          showSign: true,
-                        })}
-                        )
+                        {formatBRL(preview.profit, { showSign: true })}
+                        {!bankroll.avulso &&
+                          ` (${formatUnits(bankroll.unitValue > 0 ? preview.profit / bankroll.unitValue : 0, { showSign: true })})`}
                       </strong>
                     </span>
                   </>

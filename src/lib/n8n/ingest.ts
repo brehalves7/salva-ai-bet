@@ -4,6 +4,8 @@ import { buildSelectionCreateData, round2 } from "@/lib/bets";
 import { BET_TYPE_LABELS, CATEGORY_LABELS } from "@/lib/bet-ui";
 import { normalizeEntityName } from "@/lib/normalize";
 import { calculateUnits, classifyBetType, formatBRL, formatOdd, formatUnits } from "@/lib/utils";
+import { formatPct, formatWeight, type AvulsoBetWeight } from "@/lib/avulso";
+import { getAvulsoBankrollId, lockAvulso, saveBetWeight } from "@/lib/avulso-server";
 import type { IncomingBet, IncomingSelection } from "@/lib/n8n/payload";
 import type { BankrollMatch } from "@/lib/n8n/tipster";
 
@@ -91,8 +93,10 @@ function createdReply(params: {
   bet: Prisma.BetGetPayload<{ include: { selections: true } }>;
   bankrollMatch: BankrollMatch;
   units: number;
+  /** Banca no estilo Avulso: responde em % no lugar de unidades. */
+  weight: AvulsoBetWeight | null;
 }): string {
-  const { bet, bankrollMatch, units } = params;
+  const { bet, bankrollMatch, units, weight } = params;
   const bankroll = bankrollMatch.bankroll;
   const where =
     bankroll.type === "TIPSTER" && bankroll.tipsterName
@@ -102,7 +106,7 @@ function createdReply(params: {
   const lines = [
     `✅ *Aposta registrada* · ${BET_TYPE_LABELS[bet.type]} ${formatOdd(Number(bet.totalOdd))}`,
     `Banca: ${where}`,
-    `Stake: ${formatBRL(Number(bet.stake))} (${formatUnits(units)}) · Retorno: ${formatBRL(Number(bet.potentialReturn))}`,
+    `Stake: ${formatBRL(Number(bet.stake))} (${weight ? formatWeight(weight) : formatUnits(units)}) · Retorno: ${formatBRL(Number(bet.potentialReturn))}`,
     ...bet.selections.map(
       (s, i) => `${i + 1}. ${s.matchName}: ${s.market}${s.odd ? ` ${formatOdd(Number(s.odd))}` : ""}`
     ),
@@ -112,7 +116,13 @@ function createdReply(params: {
       `⚠️ "${bankrollMatch.unknownTipster}" não tem banca cadastrada; salvei na ${bankroll.name}. Crie a banca do tipster no painel para separar.`
     );
   }
-  if (units >= HIGH_STAKE_UNITS) lines.push(`⚠️ Stake alta: ${formatUnits(units)}. Confira se está certo.`);
+  if (weight) {
+    if (weight.pctAvailable === null) {
+      lines.push("⚠️ Sem saldo de aporte. Adicione o aporte de hoje no painel para o % ficar certo.");
+    } else if (weight.pctAvailable > 100) {
+      lines.push(`⚠️ Aposta acima do saldo disponível (${formatPct(weight.pctAvailable)}). Se aportou de novo, registre no painel.`);
+    }
+  } else if (units >= HIGH_STAKE_UNITS) lines.push(`⚠️ Stake alta: ${formatUnits(units)}. Confira se está certo.`);
   lines.push("Para liquidar, use o painel. Responda *pendentes* para ver os abertos.");
   return lines.join("\n");
 }
@@ -127,7 +137,9 @@ export async function ingestBet(params: {
 }): Promise<IngestOutcome> {
   const { userId, externalMessageId, channel, mediaType, bet, bankrollMatch } = params;
   const bankroll: Bankroll = bankrollMatch.bankroll;
-  const unitValue = Number(bankroll.unitValue);
+  // No Avulso não existe unidade: "1u" não vira R$ e a resposta sai em %.
+  const isAvulso = (await getAvulsoBankrollId(userId)) === bankroll.id;
+  const unitValue = isAvulso ? 0 : Number(bankroll.unitValue);
 
   // 1. Seleções
   if (bet.selections.length === 0) {
@@ -169,7 +181,9 @@ export async function ingestBet(params: {
         ? round2(bet.stakeUnits * unitValue)
         : null;
   if (!stake) {
-    return needsInfo(["stake"], "Faltou o valor apostado. Reenvie com o valor, ex.: *R$ 50* ou *1u*.");
+    return needsInfo(["stake"], isAvulso
+        ? "Faltou o valor apostado em reais. Reenvie com o valor, ex.: *R$ 7*."
+        : "Faltou o valor apostado. Reenvie com o valor, ex.: *R$ 50* ou *1u*.");
   }
   if (stake > MAX_STAKE) {
     return needsInfo(["stake"], `Valor de ${formatBRL(stake)} parece errado. Confira e reenvie.`);
@@ -214,7 +228,8 @@ export async function ingestBet(params: {
   const type = classifyBetType(selections.length, bet.isBetBuilder);
 
   try {
-    const created = await prisma.$transaction(async (tx) => {
+    const { row: created, weight } = await prisma.$transaction(async (tx) => {
+      await lockAvulso(tx, userId);
       const row = await tx.bet.create({
         data: {
           userId,
@@ -222,7 +237,7 @@ export async function ingestBet(params: {
           externalMessageId,
           type,
           stake: new Prisma.Decimal(stake),
-          units: new Prisma.Decimal(units),
+          units: isAvulso ? null : new Prisma.Decimal(units),
           totalOdd: new Prisma.Decimal(totalOdd),
           potentialReturn: new Prisma.Decimal(round2(stake * totalOdd)),
           status: "PENDING",
@@ -234,6 +249,7 @@ export async function ingestBet(params: {
         },
         include: { selections: { orderBy: { id: "asc" } } },
       });
+      const weight = isAvulso ? await saveBetWeight(tx, userId, row.id, stake) : null;
 
       await tx.user.update({ where: { id: userId }, data: { lastInteractionAt: new Date() } });
       await tx.crmLog.create({
@@ -251,14 +267,14 @@ export async function ingestBet(params: {
           },
         },
       });
-      return row;
+      return { row, weight };
     });
 
     return {
       action: "BET_CREATED",
       status: 201,
       bet: created,
-      reply: createdReply({ bet: created, bankrollMatch, units }),
+      reply: createdReply({ bet: created, bankrollMatch, units, weight }),
     };
   } catch (error) {
     // Duas entregas simultâneas da mesma mensagem: a segunda bate no índice único.

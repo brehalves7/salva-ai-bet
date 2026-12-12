@@ -1,6 +1,8 @@
 import type { Bankroll, Prisma } from "@prisma/client";
 import { cookies } from "next/headers";
 import prisma from "@/lib/prisma";
+import { summarizeAvulso, type AvulsoBetWeight } from "@/lib/avulso";
+import { betWeights, getAvulsoBankrollId, loadLedger } from "@/lib/avulso-server";
 import {
   ALL_BANKROLLS,
   BANKROLL_COOKIE,
@@ -40,7 +42,27 @@ export async function listBankrolls(userId: string): Promise<BankrollView[]> {
     where: { userId },
     orderBy: [{ isDefault: "desc" }, { createdAt: "asc" }],
   });
-  return bankrolls.map(toBankrollView);
+  return withAvulso(userId, bankrolls.map(toBankrollView));
+}
+
+/**
+ * Anexa o resumo do Avulso à banca que está nesse estilo. O saldo dela passa a
+ * ser aportes + lucro das apostas vinculadas; o saldo inicial e a unidade da
+ * Banca Definida ficam guardados, sem uso, para quando o usuário voltar.
+ */
+export async function withAvulso(userId: string, views: BankrollView[]): Promise<BankrollView[]> {
+  const avulsoId = await getAvulsoBankrollId(userId);
+  if (!avulsoId) return views;
+  const [ledger, profit] = await Promise.all([
+    loadLedger(userId),
+    prisma.bet.aggregate({
+      where: { userId, bankrollId: avulsoId, status: { not: "PENDING" } },
+      _sum: { profit: true },
+    }),
+  ]);
+  const avulso = summarizeAvulso(ledger.deposits, ledger.bets);
+  const balanceBase = avulso.balance - Number(profit._sum.profit ?? 0);
+  return views.map((b) => (b.id === avulsoId ? { ...b, avulso, balanceBase } : b));
 }
 
 /**
@@ -68,7 +90,7 @@ export function combineBankrolls(bankrolls: BankrollView[]): BankrollView {
     type: "PERSONAL",
     tipsterName: null,
     subscriptionCost: bankrolls.reduce((acc, b) => acc + b.subscriptionCost, 0),
-    initialBalance: bankrolls.reduce((acc, b) => acc + b.initialBalance, 0),
+    initialBalance: bankrolls.reduce((acc, b) => acc + (b.balanceBase ?? b.initialBalance), 0),
     unitValue: main?.unitValue ?? 50,
     currency: main?.currency ?? "BRL",
     isDefault: false,
@@ -128,7 +150,7 @@ function buildTicketReason(
   return `Caiu por outra perna (${list})`;
 }
 
-function toBetView(bet: BetWithSelections): BetView {
+function toBetView(bet: BetWithSelections, avulso: AvulsoBetWeight | null): BetView {
   const unitValue = Number(bet.bankroll.unitValue);
   const stake = Number(bet.stake);
   const createdAt = bet.createdAt.toISOString();
@@ -174,6 +196,7 @@ function toBetView(bet: BetWithSelections): BetView {
     mediaType: bet.mediaType,
     createdAt,
     selections,
+    avulso,
   };
 }
 
@@ -187,14 +210,18 @@ export async function getUserBets(
 ): Promise<BetView[]> {
   const bankrollId =
     options.bankrollId && options.bankrollId !== ALL_BANKROLLS ? options.bankrollId : undefined;
-  const bets = await prisma.bet.findMany({
-    where: {
-      userId,
-      ...(bankrollId ? { bankrollId } : {}),
-    },
-    include: betInclude,
-    orderBy: { createdAt: "desc" },
-  });
+  const [bets, ledger] = await Promise.all([
+    prisma.bet.findMany({
+      where: {
+        userId,
+        ...(bankrollId ? { bankrollId } : {}),
+      },
+      include: betInclude,
+      orderBy: { createdAt: "desc" },
+    }),
+    loadLedger(userId),
+  ]);
+  const weights = betWeights(ledger);
 
-  return bets.map(toBetView);
+  return bets.map((bet) => toBetView(bet, weights.get(bet.id) ?? null));
 }

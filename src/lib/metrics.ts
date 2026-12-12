@@ -65,7 +65,7 @@ export function computeBankrollMetrics(bankroll: BankrollView, bets: BetView[]) 
     }
   }
 
-  const currentBalance = bankroll.initialBalance + totalProfit;
+  const currentBalance = (bankroll.balanceBase ?? bankroll.initialBalance) + totalProfit;
 
   return {
     currentBalance,

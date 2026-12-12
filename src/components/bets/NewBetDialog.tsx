@@ -17,6 +17,8 @@ import {
   readApiError,
 } from "@/lib/bet-ui";
 import type { BankrollView, BetView, SelectionView } from "@/lib/view-types";
+import { DepositForm } from "@/components/dashboard/AvulsoPanel";
+import { formatPct, percentOf, type AvulsoSummary } from "@/lib/avulso";
 import { MatchPicker } from "@/components/sports/MatchPicker";
 import { SELECTION_SPORT, fetchMatchDetail, type MatchSummary } from "@/lib/sports-ui";
 import { bankrollLabel } from "@/lib/bankroll-ui";
@@ -201,6 +203,10 @@ export function NewBetDialog({
   );
   const bankroll: BankrollView | undefined = bankrolls.find((b) => b.id === bankrollId);
   const unitValue = bankroll?.unitValue ?? 0;
+  /** Resumo devolvido por um aporte feito aqui dentro (antes de a tela recarregar). */
+  const [avulsoAfterDeposit, setAvulsoAfterDeposit] = useState<AvulsoSummary | null>(null);
+  const avulso = bankroll?.avulso ? avulsoAfterDeposit ?? bankroll.avulso : null;
+  const keptWeight = bet && bet.bankrollId === bankrollId ? bet.avulso ?? null : null;
   const [selections, setSelections] = useState<SelectionDraft[]>(() =>
     bet && bet.selections.length > 0
       ? bet.selections.map(selectionFromView)
@@ -351,7 +357,18 @@ export function NewBetDialog({
     );
   }
 
+  // Avulso: peso em % sobre o saldo do momento (na edição, o saldo que a aposta encontrou).
+  const availableBase = keptWeight ? keptWeight.availableBefore : avulso?.available ?? 0;
+  const dayBase = keptWeight ? keptWeight.dayBase : avulso?.dayBase ?? 0;
+  const pctAvailable = summary.stake !== null ? percentOf(summary.stake, availableBase) : null;
+  const pctDay = summary.stake !== null ? percentOf(summary.stake, dayBase) : null;
+  const missingDeposit =
+    avulso && !isEdit && (avulso.available <= 0 || (summary.stake ?? 0) > avulso.available)
+      ? Math.max(0, Math.round(((summary.stake ?? 0) - avulso.available) * 100) / 100)
+      : null;
+
   function reset() {
+    setAvulsoAfterDeposit(null);
     setImageDraft(null);
     setImportNotice(null);
     setShowImport(false);
@@ -473,7 +490,7 @@ export function NewBetDialog({
       }
       toast.success(
         isEdit
-          ? "Aposta atualizada. Banca, unidades e Raio-X recalculados."
+          ? "Aposta atualizada. Banca e Raio-X recalculados."
           : `${BET_TYPE_LABELS[summary.type]} registrada em ${bankroll?.name ?? "sua banca"}.`
       );
       if (!isEdit) reset();
@@ -526,13 +543,20 @@ export function NewBetDialog({
               </dd>
             </div>
             <div>
-              <dt className="text-zinc-500">Unidades</dt>
-              <dd className="font-semibold text-amber-400 tabular-nums">
-                {summary.units !== null ? formatUnits(summary.units) : "—"}
-                <span className="ml-1 text-[11px] font-normal text-zinc-500">
-                  (1u = {formatBRL(unitValue)})
-                </span>
-              </dd>
+              <dt className="text-zinc-500">{avulso ? "Peso da aposta" : "Unidades"}</dt>
+              {avulso ? (
+                <dd className="font-semibold text-amber-400 tabular-nums">
+                  {formatPct(pctAvailable)} do saldo
+                  <span className="ml-1 text-[11px] font-normal text-zinc-500">({formatPct(pctDay)} do dia)</span>
+                </dd>
+              ) : (
+                <dd className="font-semibold text-amber-400 tabular-nums">
+                  {summary.units !== null ? formatUnits(summary.units) : "—"}
+                  <span className="ml-1 text-[11px] font-normal text-zinc-500">
+                    (1u = {formatBRL(unitValue)})
+                  </span>
+                </dd>
+              )}
             </div>
           </dl>
           <div className="flex gap-2">
@@ -606,7 +630,7 @@ export function NewBetDialog({
             {bankrolls.length === 0 && <option value="">Nenhuma banca encontrada</option>}
             {bankrolls.map((b) => (
               <option key={b.id} value={b.id}>
-                {bankrollLabel(b)} · 1u = {formatBRL(b.unitValue)}
+                {bankrollLabel(b)} · {b.avulso ? "Avulso, em %" : `1u = ${formatBRL(b.unitValue)}`}
               </option>
             ))}
           </select>
@@ -915,6 +939,29 @@ export function NewBetDialog({
               onChange={(e) => setBookmaker(e.target.value)}
             />
           </div>
+          {avulso && !isEdit && (
+            <div className="space-y-2 text-xs sm:col-span-3">
+              <p className="text-zinc-400 tabular-nums">
+                Disponível agora: <strong className="text-zinc-100">{formatBRL(avulso.available)}</strong> · Aportado hoje:{" "}
+                <strong className="text-zinc-100">{formatBRL(avulso.depositedToday)}</strong>
+              </p>
+              {missingDeposit !== null && (
+                <div className="space-y-2 rounded-lg border border-amber-500/30 bg-amber-500/5 p-3 text-amber-300">
+                  <p>
+                    {avulso.available <= 0
+                      ? "Você está sem saldo de aporte. Colocou mais dinheiro? Adicione aqui."
+                      : "O valor passa do saldo disponível. Colocou mais dinheiro? Adicione aqui."}{" "}
+                    Também dá para salvar a aposta assim mesmo.
+                  </p>
+                  <DepositForm
+                    key={missingDeposit}
+                    suggested={missingDeposit || undefined}
+                    onAdded={setAvulsoAfterDeposit}
+                  />
+                </div>
+              )}
+            </div>
+          )}
           {!isBuilder && (
             <p className="text-[11px] text-zinc-500 sm:col-span-3">
               Sem odd total, o bilhete usa o produto das odds das seleções. Preencha só se a casa deu odd turbinada.

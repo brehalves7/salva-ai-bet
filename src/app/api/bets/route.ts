@@ -16,6 +16,7 @@ import {
 import { betBodySchema, parseJsonBody } from "@/lib/bet-input";
 import { normalizeEntityName } from "@/lib/normalize";
 import { calculateUnits, classifyBetType } from "@/lib/utils";
+import { getAvulsoBankrollId, lockAvulso, saveBetWeight } from "@/lib/avulso-server";
 import { ALL_BANKROLLS } from "@/lib/view-types";
 
 const BET_TYPES: readonly BetType[] = ["SIMPLES", "DUPLA", "TRIPLA", "MULTIPLA", "CRIAR_APOSTA"];
@@ -163,13 +164,16 @@ export async function POST(req: NextRequest) {
     });
 
     const bet = await prisma.$transaction(async (tx) => {
+      await lockAvulso(tx, user.id);
+      // Avulso não tem unidade: o peso da aposta é a % gravada logo abaixo.
+      const isAvulso = (await getAvulsoBankrollId(user.id, tx)) === bankroll.id;
       const created = await tx.bet.create({
         data: {
           userId: user.id,
           bankrollId: bankroll.id,
           type: classifyBetType(selections.length, isBetBuilder),
           stake: new Prisma.Decimal(stake),
-          units: new Prisma.Decimal(calculateUnits(stake, bankroll.unitValue.toNumber())),
+          units: isAvulso ? null : new Prisma.Decimal(calculateUnits(stake, bankroll.unitValue.toNumber())),
           totalOdd: new Prisma.Decimal(totalOdd),
           potentialReturn: new Prisma.Decimal(round2(stake * totalOdd)),
           ...settlementToData(settlement),
@@ -181,6 +185,7 @@ export async function POST(req: NextRequest) {
         },
         include: betInclude,
       });
+      if (isAvulso) await saveBetWeight(tx, user.id, created.id, stake);
 
       await tx.user.update({
         where: { id: user.id },

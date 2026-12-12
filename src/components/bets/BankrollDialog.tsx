@@ -279,6 +279,12 @@ export function BankrollDialog({
           </div>
         )}
 
+        {bankroll?.avulso && (
+          <p className="rounded-xl border border-emerald-500/30 bg-emerald-500/5 p-3 text-xs text-zinc-300">
+            Esta banca está no estilo <strong>Avulso</strong>: o saldo vem dos aportes e o peso das apostas é em %. Saldo
+            inicial e unidade abaixo só valem se você trocar para Banca Definida.
+          </p>
+        )}
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div>
             <label className={labelClass} htmlFor="bankroll-initial">
@@ -308,7 +314,12 @@ export function BankrollDialog({
           </div>
         </div>
 
-        <dl className="grid grid-cols-2 gap-3 rounded-xl border border-zinc-800 bg-zinc-950/40 p-3 text-xs">
+        <dl
+          className={cn(
+            "grid grid-cols-2 gap-3 rounded-xl border border-zinc-800 bg-zinc-950/40 p-3 text-xs",
+            bankroll?.avulso && "hidden"
+          )}
+        >
           <div>
             <dt className="text-zinc-500">Saldo atual (inicial + lucro)</dt>
             <dd className="mt-0.5 font-semibold text-zinc-100 tabular-nums">{formatBRL(projectedBalance)}</dd>

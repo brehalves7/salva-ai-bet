@@ -266,4 +266,9 @@ Só planos 100% gratuitos: API-Football/API-Sports (100 req/dia, reset 00:00 UTC
 - Sem chave válida, limite ou falha: resposta 503/429/422/502 com `code`, e o modal abre o formulário manual com o aviso (não fica preso na tela do print).
 - `.env.example`: `GEMINI_API_KEY` (grátis no AI Studio) e `GEMINI_MODEL` ao lado de `ANTHROPIC_API_KEY`/`ANTHROPIC_MODEL`. Sem schema novo nem `db push`.
 
+### Avulso por porcentagem com vários aportes no dia ✅ (2026-12-12)
+- Avulso sem unidade: cada aposta mostra **% do saldo** (stake ÷ saldo disponível na hora, gravado) e **% do dia** (stake ÷ saldo de ontem + aportes do dia, vivo); sem base o valor é "—". Cálculo em `src/lib/avulso.ts`.
+- Persistência sem schema novo (`src/lib/avulso-server.ts`): aportes em `CrmLog AVULSO_DEPOSIT` e peso em `CrmLog AVULSO_BET`; stake, odd, seleções e retorno seguem em `Bet`/`BetSelection`. Rotas `GET|POST /api/avulso/deposits` e `DELETE /api/avulso/deposits/[id]`; site e bot gravam o peso na mesma transação do bilhete.
+- Trocar Avulso ↔ Banca Definida não apaga aportes, percentuais, saldo inicial nem unidade. Bilhetes anteriores ao Avulso aparecem como "Fora dos aportes".
+
 > O antigo "PR #4" (edição de bilhete, seed e testes com dados reais) foi absorvido pela Etapa 1 acima; seed e agregações no banco ficaram como pendências técnicas.

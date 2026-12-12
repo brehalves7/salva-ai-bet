@@ -1,6 +1,6 @@
 import prisma from "@/lib/prisma";
 import { computeBankrollMetrics, computeTipsterAudit, type AuditVerdict } from "@/lib/metrics";
-import { getUserBets, toBankrollView } from "@/lib/queries/bets";
+import { getUserBets, listBankrolls, toBankrollView } from "@/lib/queries/bets";
 import { formatBRL, formatOdd, formatPercent, formatUnits } from "@/lib/utils";
 import { extractLinkCode } from "@/lib/n8n/identity";
 import { findBankrollByName } from "@/lib/n8n/tipster";
@@ -200,13 +200,12 @@ async function loadBankrollsWithBets(userId: string) {
 }
 
 async function balanceReply(userId: string): Promise<string> {
-  const { bankrolls, bets } = await loadBankrollsWithBets(userId);
+  const [bankrolls, bets] = await Promise.all([listBankrolls(userId), getUserBets(userId)]);
   if (bankrolls.length === 0) return "Você ainda não tem banca. Crie uma no painel.";
 
   const lines = ["*💰 Suas bancas*"];
   for (const b of bankrolls) {
-    const view = toBankrollView(b);
-    const m = computeBankrollMetrics(view, bets.filter((bet) => bet.bankrollId === b.id));
+    const m = computeBankrollMetrics(b, bets.filter((bet) => bet.bankrollId === b.id));
     lines.push(
       `• *${b.name}*${b.tipsterName ? ` (${b.tipsterName})` : ""}: ${formatBRL(m.currentBalance)}` +
         (m.pendingStake > 0 ? ` · em jogo ${formatBRL(m.pendingStake)}` : "") +
@@ -281,13 +280,13 @@ async function roiReply(userId: string, query: string | null): Promise<string> {
     ].join("\n");
   }
 
-  const view = toBankrollView(bankroll);
+  const view = (await listBankrolls(userId)).find((b) => b.id === bankroll.id) ?? toBankrollView(bankroll);
   const a = computeTipsterAudit(view, bets.filter((b) => b.bankrollId === bankroll.id));
   const title = bankroll.tipsterName ? `Tipster ${bankroll.tipsterName} (${bankroll.name})` : bankroll.name;
   const lines = [
     `*📊 ${title}*`,
     `Liquidados: ${a.ticketTotal} · Winrate: ${formatPercent(a.ticketHitRate)} · Pendentes: ${a.pendingCount}`,
-    `ROI: *${formatPercent(a.roi)}* · Lucro: ${formatBRL(a.totalProfit, { showSign: true })} (${formatUnits(a.totalUnitsProfit, { showSign: true })})`,
+    `ROI: *${formatPercent(a.roi)}* · Lucro: ${formatBRL(a.totalProfit, { showSign: true })}${view.avulso ? "" : ` (${formatUnits(a.totalUnitsProfit, { showSign: true })})`}`,
   ];
   if (a.subscriptionTotal > 0) {
     lines.push(

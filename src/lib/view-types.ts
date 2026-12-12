@@ -12,6 +12,7 @@ import type {
   SubscriptionStatus,
 } from "@prisma/client";
 import type { AccessState } from "@/lib/billing/access";
+import type { AvulsoBetWeight, AvulsoSummary } from "@/lib/avulso";
 
 /**
  * Formatos serializáveis (sem Decimal/Date) que as telas recebem.
@@ -30,6 +31,10 @@ export interface BankrollView {
   currency: string;
   isDefault: boolean;
   createdAt: string;
+  /** Presente só na banca que está no estilo Avulso (aportes e %, sem unidade). */
+  avulso?: AvulsoSummary | null;
+  /** Base do saldo (saldo = base + lucro) quando difere de `initialBalance` (Avulso). */
+  balanceBase?: number;
 }
 
 /** Valor do seletor que significa "Todas as Bancas" (no lugar do id de uma banca). */
@@ -76,6 +81,8 @@ export interface BetView {
   mediaType: MediaType;
   createdAt: string;
   selections: SelectionView[];
+  /** Peso em % gravado no Avulso; null = aposta fora dos aportes. */
+  avulso?: AvulsoBetWeight | null;
 }
 
 export interface SubscriberView {

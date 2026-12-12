@@ -186,7 +186,9 @@ export function TipsterAuditView({ rows, bankrolls }: { rows: AuditRow[]; bankro
                       <p className={cn("font-semibold", signClass(row.totalProfit))}>
                         {formatBRL(row.totalProfit, { showSign: true })}
                       </p>
-                      <p className="text-[11px] text-zinc-500">{formatUnits(row.totalUnitsProfit, { showSign: true })}</p>
+                      {!b.avulso && (
+                        <p className="text-[11px] text-zinc-500">{formatUnits(row.totalUnitsProfit, { showSign: true })}</p>
+                      )}
                     </td>
                     <td
                       className={cn(
@@ -212,7 +214,9 @@ export function TipsterAuditView({ rows, bankrolls }: { rows: AuditRow[]; bankro
                       <p className={cn("font-bold", signClass(row.netProfit))}>
                         {formatBRL(row.netProfit, { showSign: true })}
                       </p>
-                      <p className="text-[11px] text-zinc-500">{formatUnits(row.netUnitsProfit, { showSign: true })}</p>
+                      {!b.avulso && (
+                        <p className="text-[11px] text-zinc-500">{formatUnits(row.netUnitsProfit, { showSign: true })}</p>
+                      )}
                     </td>
                     <td className="px-4 py-4 text-center">
                       <VerdictBadge row={row} />

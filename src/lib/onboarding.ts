@@ -6,8 +6,8 @@ import type { AccessState } from "@/lib/billing/access";
  * Funil inicial do Free: estilo de jogo (Avulso x Banca Definida).
  *
  * Sem coluna nova no schema: cada escolha vira um `CrmLog` `ONBOARDING_STYLE`
- * (a mais recente vale) e a configuração prática vai para a banca padrão
- * (`initialBalance` e `unitValue`). Pular também grava, para não perguntar de novo.
+ * (a mais recente vale). Banca Definida configura a banca padrão
+ * (`initialBalance` e `unitValue`); Avulso não mexe nela e usa aportes + % (`avulso-server.ts`). Pular também grava, para não perguntar de novo.
  */
 
 export const ONBOARDING_EVENT = "ONBOARDING_STYLE";
@@ -23,11 +23,12 @@ export interface PlayStyleView {
 export const playStyleSchema = z.discriminatedUnion("style", [
   z.object({
     style: z.literal("AVULSO"),
-    /** Quanto costuma entrar por dia/ocasião (vira 1u). */
-    typicalStake: z
-      .number({ error: "Informe quanto costuma apostar por dia." })
-      .gt(0, "O valor por dia deve ser maior que zero.")
-      .max(1_000_000, "Valor acima do limite."),
+    /** Primeiro aporte (opcional); os próximos vão por /api/avulso/deposits. */
+    firstDeposit: z
+      .number({ error: "Informe o valor do aporte." })
+      .min(0.01, "O aporte deve ser maior que zero.")
+      .max(1_000_000, "Valor acima do limite.")
+      .nullish(),
   }),
   z.object({
     style: z.literal("BANCA"),

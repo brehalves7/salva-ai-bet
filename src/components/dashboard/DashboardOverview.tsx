@@ -28,6 +28,7 @@ import {
   ScanText,
   Sparkles,
 } from "lucide-react";
+import { AvulsoPanel } from "@/components/dashboard/AvulsoPanel";
 import { PlayStyleDialog } from "@/components/dashboard/PlayStyleDialog";
 import type { PlayStyleView } from "@/lib/onboarding";
 import { NewBetDialog } from "@/components/bets/NewBetDialog";
@@ -35,6 +36,7 @@ import { SettleBetDialog } from "@/components/bets/SettleBetDialog";
 import { BankrollDialog } from "@/components/bets/BankrollDialog";
 import { BankrollSwitcher } from "@/components/bets/BankrollSwitcher";
 import { STATUS_LABELS } from "@/lib/bet-ui";
+import { formatPct } from "@/lib/avulso";
 import { computeBankrollMetrics } from "@/lib/metrics";
 import { ALL_BANKROLLS, type BankrollView, type BetView, type SelectionView } from "@/lib/view-types";
 import {
@@ -195,7 +197,20 @@ function formatBetDate(iso: string) {
   });
 }
 
-function ResultCell({ bet, unitValue }: { bet: BetView; unitValue: number }) {
+/** Peso da stake: unidades na Banca Definida, % no Avulso. */
+function StakeWeight({ bet, bankroll }: { bet: BetView; bankroll: BankrollView }) {
+  if (!bankroll.avulso) return <p className="text-[11px] text-zinc-500">{formatUnits(bet.units)}</p>;
+  if (!bet.avulso) return <p className="text-[11px] text-zinc-500">Fora dos aportes</p>;
+  return (
+    <>
+      <p className="text-[11px] font-medium text-amber-400">{formatPct(bet.avulso.pctAvailable)} do saldo</p>
+      <p className="text-[11px] text-zinc-500">{formatPct(bet.avulso.pctDay)} do dia</p>
+    </>
+  );
+}
+
+function ResultCell({ bet, bankroll }: { bet: BetView; bankroll: BankrollView }) {
+  const { unitValue } = bankroll;
   if (bet.status === "PENDING") {
     return (
       <div>
@@ -214,9 +229,11 @@ function ResultCell({ bet, unitValue }: { bet: BetView; unitValue: number }) {
       >
         {formatBRL(bet.profit, { showSign: true })}
       </p>
-      <p className="text-[11px] text-zinc-500">
-        {formatUnits(unitValue > 0 ? bet.profit / unitValue : 0, { showSign: true })}
-      </p>
+      {!bankroll.avulso && (
+        <p className="text-[11px] text-zinc-500">
+          {formatUnits(unitValue > 0 ? bet.profit / unitValue : 0, { showSign: true })}
+        </p>
+      )}
     </div>
   );
 }
@@ -314,6 +331,7 @@ export function DashboardOverview({
   const settlingBet = settlingId ? bets.find((b) => b.id === settlingId) ?? null : null;
   const editingBet = editingId ? bets.find((b) => b.id === editingId) ?? null : null;
   const unitValue = bankroll.unitValue;
+  const avulso = bankroll.avulso ?? null;
 
   const filteredBets = useMemo(() => {
     return bets.filter((bet) => {
@@ -354,6 +372,8 @@ export function DashboardOverview({
                 Somando {bankrolls.length} bancas. Totais em u usam a unidade da banca padrão (1u ={" "}
                 <span className="tabular-nums">{formatBRL(unitValue)}</span>); cada bilhete usa a da própria banca.
               </>
+            ) : avulso ? (
+              <>Estilo Avulso: cada aposta é uma porcentagem do que você aportou, sem unidade fixa.</>
             ) : (
               <>
                 Acompanhamento em Reais (R$) e Unidades (u). 1u ={" "}
@@ -432,12 +452,14 @@ export function DashboardOverview({
         </p>
       )}
 
+      {avulso && <AvulsoPanel summary={avulso} />}
+
       {/* KPI Cards */}
       <section className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <div className="rounded-2xl border border-emerald-500/30 bg-zinc-900/80 p-5 shadow-lg shadow-emerald-500/5">
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
-              Saldo da Banca
+              {avulso ? "Saldo Avulso" : "Saldo da Banca"}
             </span>
             <button
               type="button"
@@ -453,7 +475,9 @@ export function DashboardOverview({
             {formatBRL(metrics.currentBalance)}
           </p>
           <div className="mt-2 flex items-center justify-between text-xs tabular-nums">
-            <span className="text-zinc-500">Inicial: {formatBRL(bankroll.initialBalance)}</span>
+            <span className="text-zinc-500">{avulso
+                ? `Aportado: ${formatBRL(avulso.totalDeposited)}`
+                : `Inicial: ${formatBRL(bankroll.initialBalance)}`}</span>
             <span
               className={cn(
                 "font-semibold",
@@ -469,7 +493,8 @@ export function DashboardOverview({
           </div>
           {metrics.pendingStake > 0 && (
             <p className="mt-1 text-[11px] text-amber-400 tabular-nums">
-              Em jogo: {formatBRL(metrics.pendingStake)} • Livre: {formatBRL(metrics.availableBalance)}
+              Em jogo: {formatBRL(metrics.pendingStake)} • Livre:{" "}
+              {formatBRL(avulso ? avulso.available : metrics.availableBalance)}
             </p>
           )}
         </div>
@@ -491,7 +516,10 @@ export function DashboardOverview({
             {formatPercent(metrics.roi)}
           </p>
           <div className="mt-2 flex items-center justify-between text-xs text-zinc-400 tabular-nums">
-            <span>Lucro: {formatUnits(metrics.totalUnitsProfit, { showSign: true })}</span>
+            <span>Lucro:{" "}
+              {avulso
+                ? formatBRL(metrics.totalProfit, { showSign: true })
+                : formatUnits(metrics.totalUnitsProfit, { showSign: true })}</span>
             <span>
               {metrics.settledCount} {metrics.settledCount === 1 ? "liquidado" : "liquidados"}
             </span>
@@ -523,15 +551,21 @@ export function DashboardOverview({
         <div className="rounded-2xl border border-zinc-800 bg-zinc-900/80 p-5">
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
-              Unidade Base (u)
+              {avulso ? "Apostado Hoje" : "Unidade Base (u)"}
             </span>
             <div className="rounded-xl bg-zinc-800 p-2 text-amber-400">
               <Coins className="h-4 w-4" />
             </div>
           </div>
-          <p className="mt-3 text-2xl font-bold text-zinc-50 tabular-nums">{formatBRL(unitValue)}</p>
+          <p className="mt-3 text-2xl font-bold text-zinc-50 tabular-nums">
+            {avulso ? formatPct(avulso.pctStakedToday) : formatBRL(unitValue)}
+          </p>
           <div className="mt-2 flex items-center justify-between text-xs text-zinc-400 tabular-nums">
-            <span>Volume: {formatUnits(metrics.totalUnitsStaked)}</span>
+            <span>
+              {avulso
+                ? `${formatBRL(avulso.stakedToday)} de ${formatBRL(avulso.dayBase)}`
+                : `Volume: ${formatUnits(metrics.totalUnitsStaked)}`}
+            </span>
             <span className={metrics.pendingCount > 0 ? "text-amber-400" : undefined}>
               {metrics.pendingCount} {metrics.pendingCount === 1 ? "pendente" : "pendentes"}
             </span>
@@ -598,7 +632,7 @@ export function DashboardOverview({
               <p className="text-base font-semibold text-zinc-100">Registre seu primeiro bilhete</p>
               <p className="text-sm text-zinc-400">
                 Cadastre cada seleção (jogo, mercado, linha e odd). Depois é só liquidar perna a perna: o painel
-                atualiza saldo, ROI, unidades e o Raio-X sozinho.
+                atualiza saldo, ROI, {avulso ? "porcentagens" : "unidades"} e o Raio-X sozinho.
               </p>
             </div>
             <div className="flex flex-col gap-2 sm:flex-row">
@@ -675,11 +709,11 @@ export function DashboardOverview({
                       <div>
                         <p className="text-[10px] uppercase tracking-wider text-zinc-500">Stake</p>
                         <p className="font-semibold text-zinc-100">{formatBRL(bet.stake)}</p>
-                        <p className="text-[11px] text-zinc-500">{formatUnits(bet.units)}</p>
+                        <StakeWeight bet={bet} bankroll={bankrollOf(bet)} />
                       </div>
                       <div className="text-right">
                         <p className="text-[10px] uppercase tracking-wider text-zinc-500">Resultado</p>
-                        <ResultCell bet={bet} unitValue={bankrollOf(bet).unitValue} />
+                        <ResultCell bet={bet} bankroll={bankrollOf(bet)} />
                       </div>
                     </div>
 
@@ -768,11 +802,11 @@ export function DashboardOverview({
 
                           <td className="px-4 py-4 text-right tabular-nums">
                             <p className="font-semibold text-zinc-100">{formatBRL(bet.stake)}</p>
-                            <p className="text-[11px] text-zinc-500">{formatUnits(bet.units)}</p>
+                            <StakeWeight bet={bet} bankroll={bankrollOf(bet)} />
                           </td>
 
                           <td className="px-4 py-4 text-right tabular-nums">
-                            <ResultCell bet={bet} unitValue={bankrollOf(bet).unitValue} />
+                            <ResultCell bet={bet} bankroll={bankrollOf(bet)} />
                           </td>
 
                           <td className="px-4 py-4 text-center">
