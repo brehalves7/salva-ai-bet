@@ -1,28 +1,31 @@
 <!-- handoff: pendente -->
-# Status — Salva Aí Bet  (atualizado em 12/12/2026 ~04:30 BRT)
+# Status — Salva Aí Bet  (atualizado em 12/12/2026 17:05 BRT)
 
 ## Objetivo atual
-Leitura de aposta por imagem/print com Gemini (Google AI Studio, `GEMINI_API_KEY`) como provedor inicial gratuito, mantendo Claude (`ANTHROPIC_API_KEY`) como opção, fallback manual, DEMO, cache e regras de plano.
+Nenhuma tarefa de código aberta. A refatoração do modo Avulso (vários aportes no dia, peso em %, gravação no banco) foi entregue; falta só o retorno do Breno.
 
 ## O que já foi feito (com arquivos e commits)
-- Commit 8ef52ea (master, já no GitHub): leitura por imagem com Claude (`src/lib/bet-image.ts`, `src/lib/bet-image-types.ts`, `src/app/api/bets/extract-image/route.ts`, `src/components/bets/ImageBetImport.tsx`, revisão no `NewBetDialog`), botão "Salvar por print" no painel, `fromImage` → `mediaType IMAGE` no POST /api/bets; funil Free Avulso x Banca Definida (`src/lib/onboarding.ts`, `src/app/api/onboarding/style/route.ts`, `src/components/dashboard/PlayStyleDialog.tsx`, escolha em `CrmLog ONBOARDING_STYLE`).
-- Em andamento (ainda NÃO commitado): provedor Gemini via REST `generateContent` em `src/lib/bet-image.ts` (padrão `gemini-3.5-flash-lite`, JSON mode + `responseSchema` + validação Zod); ordem Gemini → Claude (`BET_IMAGE_PROVIDER=anthropic` inverte); falha na leitura abre o formulário manual com aviso (`onFailed` em ImageBetImport/NewBetDialog); `.env.example` e 5 linhas no `docs/PROGRESS.md` atualizados.
+- a53d0fa (master): Avulso por porcentagem. Cálculo em `src/lib/avulso.ts`, gravação em `src/lib/avulso-server.ts` (`CrmLog` `AVULSO_DEPOSIT` e `AVULSO_BET`), rotas `src/app/api/avulso/deposits`, painel em `src/components/dashboard/AvulsoPanel.tsx`.
+- fd70e05: leitura de print com Gemini como provedor padrão (`src/lib/bet-image.ts`).
+- 8ef52ea: aposta por imagem e funil Free Avulso x Banca Definida.
 
 ## Em andamento / pendente (próximos passos em ordem)
-1. (feito) generate, tsc, eslint e build sem erros.
-2. Commit na master (sem `AGENTS.md`, que é alteração do `next dev`, e sem este `status.md`) e push; informar o hash ao Breno.
-3. Quando o Breno puser `GEMINI_API_KEY` no `.env`, testar a leitura com um print real (nunca testada com chave real).
+1. Esperar o retorno do Breno sobre o Avulso; não iniciar nada sem pedido dele.
+2. Leitura de print nunca foi testada com chave real. `GEMINI_API_KEY` agora está preenchida no `.env`: testar com um print real quando ele pedir ou mandar um.
 
 ## Decisões e preferências do usuário que valem daqui pra frente
-- Responder em pt-BR, direto. Sem mudar schema Prisma nem rodar `db push` (há um db push destrutivo pendente de outra entrega que NÃO deve ser rodado).
-- Só 5 linhas novas no `docs/PROGRESS.md` por entrega; não reescrever docs longos.
-- Breno é sensível a custo: priorizar planos gratuitos (APIs esportivas e agora Gemini).
-- Validar sempre com prisma generate, tsc, eslint e build; commit e push na master (não há main).
+- Responder em pt-BR, direto. Sem mudar o schema Prisma nem rodar `db push` (há um db push destrutivo pendente de outra entrega que NÃO deve ser rodado).
+- No máximo 5 linhas novas no `docs/PROGRESS.md` por entrega; não reescrever docs longos.
+- Breno é sensível a custo: priorizar planos gratuitos.
+- Validar com prisma generate, tsc, eslint e build; commit e push na master.
 
 ## Como rodar / testar
-- `npm run dev`; painel em /dashboard → "Salvar por print". Sem chave de IA o modal avisa e abre o manual.
-- Variáveis: `GEMINI_API_KEY`, `GEMINI_MODEL` (opcional), `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL`, `BET_IMAGE_PROVIDER`, `BET_IMAGE_DAILY_LIMIT`.
+- `npm run dev`; painel em /dashboard.
+- O `.env` aponta para o Supabase real. O teste do Avulso rodou num banco local descartável (PGlite via `@electric-sql/pglite-socket`, já em node_modules), com `DATABASE_URL`/`DIRECT_URL` sobrescritas: 21 checagens passaram pela API e pelo HTML do painel. A interface não foi vista num navegador, e o bot do n8n não foi exercitado.
 
 ## Avisos (bugs conhecidos, coisas a não fazer)
-- `npm install` nesta máquina é muito lento (~17 min); evitar dependências novas (Gemini foi feito via fetch REST por isso).
-- O `.env` não tem nenhuma chave de IA hoje.
+- % do saldo = stake ÷ saldo na hora (gravado); % do dia = stake ÷ (saldo de ontem + aportes do dia). Sem base aparece "—".
+- Saque/retirada não existe no Avulso: o saldo que sobra passa para o dia seguinte.
+- Apostas anteriores ao Avulso, ou feitas na Banca Definida, ficam como "Fora dos aportes".
+- `AGENTS.md` aparece modificado pelo `next dev`; deixar fora dos commits.
+- `npm install` é muito lento nesta máquina (~17 min); evitar dependências novas.
