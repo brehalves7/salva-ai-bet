@@ -1,0 +1,250 @@
+import Anthropic from "@anthropic-ai/sdk";
+import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
+import { z } from "zod";
+import {
+  BET_IMAGE_MAX_BYTES,
+  BET_IMAGE_TYPES,
+  type BetImageType,
+  type ExtractedBetDraft,
+  type ExtractedLeg,
+  type NbaStat,
+} from "@/lib/bet-image-types";
+
+/**
+ * Leitura de bilhete por imagem/print (Futebol e NBA) com a API do Claude.
+ *
+ * A IA só extrai: o resultado volta como rascunho para o formulário de
+ * revisão, e o usuário confirma antes de gravar (POST /api/bets). Sem chave
+ * (`ANTHROPIC_API_KEY`) a rota responde 503 e o painel segue no manual.
+ *
+ * Metadados de NBA (estatística, direção, linha) não ganham colunas novas:
+ * viram `sport: "Basquete"`, `playerName`, `marketCategory: JOGADORES`,
+ * `market` descritivo ("Pontos: Mais de 24.5") e `lineValue`.
+ */
+
+const DEFAULT_MODEL = "claude-opus-5-5";
+
+export function isBetImageAiConfigured(): boolean {
+  return Boolean(process.env.ANTHROPIC_API_KEY?.trim());
+}
+
+export class BetImageError extends Error {
+  constructor(
+    message: string,
+    public status = 400,
+    public code = "INVALID_IMAGE"
+  ) {
+    super(message);
+  }
+}
+
+export function assertImageFile(file: unknown): asserts file is File {
+  if (!(file instanceof File) || file.size === 0) {
+    throw new BetImageError("Envie a imagem do bilhete no campo `file`.");
+  }
+  if (!BET_IMAGE_TYPES.includes(file.type as BetImageType)) {
+    throw new BetImageError("Formato não suportado. Use PNG, JPG, WEBP ou GIF.", 415);
+  }
+  if (file.size > BET_IMAGE_MAX_BYTES) {
+    throw new BetImageError("Imagem muito grande (máx. 5 MB). Recorte o print e tente de novo.", 413);
+  }
+}
+
+// ─── Schema da resposta da IA (structured outputs) ─────────────────────────────
+
+const legSchema = z.object({
+  sport: z.enum(["FOOTBALL", "NBA", "OTHER"]),
+  league: z.string().nullable(),
+  matchName: z.string(),
+  homeTeam: z.string().nullable(),
+  awayTeam: z.string().nullable(),
+  teamName: z.string().nullable(),
+  playerName: z.string().nullable(),
+  marketCategory: z.enum(["RESULTADO", "GOLS", "ESCANTEIOS", "CARTOES", "JOGADORES", "HANDICAP", "OUTROS"]),
+  market: z.string(),
+  nbaStat: z
+    .enum(["POINTS", "REBOUNDS", "ASSISTS", "THREES", "PRA", "PTS_REB", "PTS_AST", "REB_AST", "STEALS", "BLOCKS", "OTHER"])
+    .nullable(),
+  direction: z.enum(["OVER", "UNDER", "EXACT"]).nullable(),
+  line: z.number().nullable(),
+  odd: z.number().nullable(),
+  status: z.enum(["PENDING", "GREEN", "RED", "VOID"]).nullable(),
+});
+
+const ticketSchema = z.object({
+  isBetTicket: z.boolean(),
+  bookmaker: z.string().nullable(),
+  stake: z.number().nullable(),
+  totalOdd: z.number().nullable(),
+  isBetBuilder: z.boolean(),
+  legs: z.array(legSchema),
+  warnings: z.array(z.string()),
+});
+
+type AiTicket = z.infer<typeof ticketSchema>;
+
+const SYSTEM_PROMPT = `Você lê prints de bilhetes de casas de aposta brasileiras (Bet365, Betano, Superbet, KTO, Sportingbet, Novibet, Estrela Bet etc.) e devolve os dados estruturados. Só extraia o que está visível; nunca invente valores. Campo ilegível ou ausente = null, e explique em "warnings" (frases curtas em português).
+
+Regras:
+- isBetTicket=false quando a imagem não for um bilhete/cupom de aposta (legs vazio).
+- Uma perna (leg) por seleção do bilhete. Em NBA, cada linha de jogador é uma perna própria: "LeBron 25+ pontos, 8+ rebotes, 7+ assistências" no mesmo bilhete vira 3 pernas, com o mesmo jogador e jogo.
+- stake = valor apostado em reais (número, ponto decimal: "R$ 1.234,50" -> 1234.5). totalOdd = odd total/combinada mostrada pela casa. Odds em decimal (1.85).
+- isBetBuilder=true quando for "Criar Aposta" / "Bet Builder" / "Aposta Personalizada" / "SGP" (várias seleções do mesmo jogo com odd combinada).
+- matchName no formato "Mandante x Visitante" quando os dois times aparecerem; homeTeam/awayTeam quando der para saber.
+- sport: FOOTBALL para futebol, NBA para basquete NBA, OTHER para o resto.
+- Futebol, marketCategory: vencedor/1X2/empate/dupla chance/empate anula -> RESULTADO (teamName = time escolhido; empate -> teamName null e market "Empate"); over/under de gols e ambas marcam -> GOLS; escanteios -> ESCANTEIOS; cartões -> CARTOES; handicap asiático/europeu -> HANDICAP; jogador marca/finalizações/chutes de jogador -> JOGADORES (playerName).
+- NBA: props de jogador -> JOGADORES com playerName e nbaStat (POINTS pontos, REBOUNDS rebotes, ASSISTS assistências, THREES cestas de 3, PRA pontos+rebotes+assistências, PTS_REB, PTS_AST, REB_AST, STEALS roubos, BLOCKS tocos). Vencedor/moneyline -> RESULTADO; spread -> HANDICAP; total de pontos do jogo -> OUTROS com direction e line.
+- direction: OVER para "mais de"/"over"/"+", UNDER para "menos de"/"under", EXACT para valor exato; line = número da linha (8.5, 24.5). "25+ pontos" = OVER com line 24.5.
+- market = descrição curta em português como aparece no bilhete (ex.: "Mais de 1.5 gols", "Ambas marcam - Sim", "Pontos: Mais de 24.5").
+- status: GREEN/RED/VOID só se o bilhete mostrar a perna liquidada; senão PENDING.`;
+
+// ─── Conversão para o rascunho do formulário ───────────────────────────────────
+
+const NBA_STAT_LABELS: Record<NbaStat, string> = {
+  POINTS: "Pontos",
+  REBOUNDS: "Rebotes",
+  ASSISTS: "Assistências",
+  THREES: "Cestas de 3",
+  PRA: "Pts + Reb + Ast",
+  PTS_REB: "Pts + Reb",
+  PTS_AST: "Pts + Ast",
+  REB_AST: "Reb + Ast",
+  STEALS: "Roubos",
+  BLOCKS: "Tocos",
+  OTHER: "Estatística",
+};
+
+const DIRECTION_LABELS = { OVER: "Mais de", UNDER: "Menos de", EXACT: "Exatamente" } as const;
+
+const SPORT_LABELS = { FOOTBALL: "Futebol", NBA: "Basquete", OTHER: "Outro" } as const;
+
+const clean = (v: string | null | undefined, max = 120) => {
+  const t = v?.replace(/\s+/g, " ").trim().slice(0, max);
+  return t ? t : null;
+};
+
+const positive = (v: number | null | undefined, min = 0) =>
+  typeof v === "number" && Number.isFinite(v) && v > min ? Math.round(v * 100) / 100 : null;
+
+function toLeg(raw: AiTicket["legs"][number]): ExtractedLeg {
+  const nbaStat = raw.sport === "NBA" && raw.nbaStat ? raw.nbaStat : null;
+  const line = typeof raw.line === "number" && Number.isFinite(raw.line) ? raw.line : null;
+  const playerName = clean(raw.playerName, 80);
+  let market = clean(raw.market, 120) ?? "";
+
+  // NBA: mercado padronizado "Pontos: Mais de 24.5" para o Raio-X agrupar por estatística.
+  if (nbaStat && playerName) {
+    const dir = raw.direction ? DIRECTION_LABELS[raw.direction] : null;
+    market = [NBA_STAT_LABELS[nbaStat] + ":", dir, line !== null ? String(line) : null]
+      .filter(Boolean)
+      .join(" ")
+      .replace(/:$/, "");
+  }
+
+  const homeTeam = clean(raw.homeTeam, 80);
+  const awayTeam = clean(raw.awayTeam, 80);
+  const matchName =
+    clean(raw.matchName, 120) ?? (homeTeam && awayTeam ? `${homeTeam} x ${awayTeam}` : "");
+
+  return {
+    sport: raw.sport,
+    sportLabel: SPORT_LABELS[raw.sport],
+    league: clean(raw.league, 80),
+    matchName,
+    homeTeam,
+    awayTeam,
+    teamName: playerName ? null : clean(raw.teamName, 80),
+    playerName,
+    marketCategory: playerName && raw.marketCategory !== "JOGADORES" && nbaStat ? "JOGADORES" : raw.marketCategory,
+    market,
+    nbaStat,
+    direction: raw.direction,
+    line,
+    odd: typeof raw.odd === "number" && Number.isFinite(raw.odd) && raw.odd >= 1 ? Math.round(raw.odd * 100) / 100 : null,
+    status: raw.status ?? "PENDING",
+  };
+}
+
+function toDraft(ticket: AiTicket): ExtractedBetDraft {
+  const legs = ticket.legs.slice(0, 30).map(toLeg);
+  const warnings = ticket.warnings.map((w) => w.trim()).filter(Boolean).slice(0, 8);
+
+  const missing: string[] = [];
+  const stake = positive(ticket.stake);
+  const totalOdd = positive(ticket.totalOdd, 1);
+  if (stake === null) missing.push("valor apostado");
+  if (totalOdd === null && legs.some((l) => l.odd === null)) missing.push("odd");
+  if (legs.some((l) => !l.matchName)) missing.push("jogo de alguma seleção");
+
+  return {
+    isBetTicket: ticket.isBetTicket && legs.length > 0,
+    bookmaker: clean(ticket.bookmaker, 60),
+    stake,
+    totalOdd,
+    isBetBuilder: ticket.isBetBuilder && legs.length >= 2,
+    legs,
+    warnings,
+    missing,
+    partial: missing.length > 0 || warnings.length > 0,
+  };
+}
+
+// ─── Chamada à IA ──────────────────────────────────────────────────────────────
+
+let client: Anthropic | null = null;
+const getClient = () => (client ??= new Anthropic({ maxRetries: 1, timeout: 60_000 }));
+
+export async function extractBetFromImage(file: File): Promise<ExtractedBetDraft> {
+  if (!isBetImageAiConfigured()) {
+    throw new BetImageError(
+      "Leitura automática indisponível no momento. Preencha a aposta manualmente.",
+      503,
+      "AI_UNAVAILABLE"
+    );
+  }
+
+  const data = Buffer.from(await file.arrayBuffer()).toString("base64");
+
+  let response;
+  try {
+    response = await getClient().messages.parse({
+      model: process.env.ANTHROPIC_MODEL?.trim() || DEFAULT_MODEL,
+      max_tokens: 8000,
+      system: SYSTEM_PROMPT,
+      output_config: { effort: "medium", format: zodOutputFormat(ticketSchema) },
+      messages: [
+        {
+          role: "user",
+          content: [
+            { type: "image", source: { type: "base64", media_type: file.type as BetImageType, data } },
+            { type: "text", text: "Extraia o bilhete desta imagem." },
+          ],
+        },
+      ],
+    });
+  } catch (error) {
+    if (error instanceof Anthropic.AuthenticationError || error instanceof Anthropic.PermissionDeniedError) {
+      console.error("[bet-image] Chave da IA inválida:", error.message);
+      throw new BetImageError("Leitura automática indisponível no momento. Preencha manualmente.", 503, "AI_UNAVAILABLE");
+    }
+    if (error instanceof Anthropic.RateLimitError) {
+      throw new BetImageError("Muitas leituras ao mesmo tempo. Tente de novo em instantes.", 429, "AI_BUSY");
+    }
+    if (error instanceof Anthropic.BadRequestError) {
+      console.error("[bet-image] Requisição recusada:", error.message);
+      throw new BetImageError("Não consegui ler esta imagem. Tente outro print ou preencha manualmente.", 422, "AI_UNREADABLE");
+    }
+    if (error instanceof Anthropic.APIError) {
+      console.error(`[bet-image] Erro da IA ${error.status}:`, error.message);
+    } else {
+      console.error("[bet-image] Falha na leitura:", error);
+    }
+    throw new BetImageError("A leitura automática falhou. Tente de novo ou preencha manualmente.", 502, "AI_FAILED");
+  }
+
+  if (response.stop_reason === "refusal" || !response.parsed_output) {
+    throw new BetImageError("Não consegui ler esta imagem. Tente outro print ou preencha manualmente.", 422, "AI_UNREADABLE");
+  }
+
+  return toDraft(response.parsed_output);
+}

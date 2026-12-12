@@ -106,8 +106,8 @@ export async function GET(req: NextRequest) {
 }
 
 /**
- * POST /api/bets — cria um bilhete manual pelo painel (source WEB, mediaType MANUAL).
- * Body: { stake, totalOdd?, bankrollId?, bookmaker?, receiptUrl?, isBetBuilder?, selections[] }
+ * POST /api/bets — cria um bilhete pelo painel (source WEB; mediaType IMAGE com `fromImage`, senão MANUAL).
+ * Body: { stake, totalOdd?, bankrollId?, bookmaker?, receiptUrl?, isBetBuilder?, fromImage?, selections[] }
  * totalOdd pode ser omitida quando todas as seleções têm odd (fora de Bet Builder).
  * Seleções podem vir já liquidadas; o status do bilhete é derivado delas.
  */
@@ -176,7 +176,7 @@ export async function POST(req: NextRequest) {
           bookmaker: typeof body.bookmaker === "string" ? body.bookmaker.trim() || null : null,
           receiptUrl: typeof body.receiptUrl === "string" ? body.receiptUrl.trim() || null : null,
           source: "WEB",
-          mediaType: "MANUAL",
+          mediaType: body.fromImage ? "IMAGE" : "MANUAL",
           selections: { create: selections },
         },
         include: betInclude,
@@ -191,7 +191,12 @@ export async function POST(req: NextRequest) {
         data: {
           userId: user.id,
           event: "BET_CREATED_WEB",
-          metadata: { betId: created.id, type: created.type, selectionsCount: selections.length },
+          metadata: {
+            betId: created.id,
+            type: created.type,
+            selectionsCount: selections.length,
+            fromImage: Boolean(body.fromImage),
+          },
         },
       });
 

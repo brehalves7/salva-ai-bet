@@ -4,8 +4,10 @@ import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import type { BetStatus, MarketCategory } from "@prisma/client";
-import { CalendarSearch, Layers, Loader2, Plus, Trash2, Wand2 } from "lucide-react";
+import { AlertTriangle, CalendarSearch, Layers, Loader2, Plus, ScanText, Trash2, Wand2 } from "lucide-react";
 import { Modal, inputClass, labelClass } from "@/components/bets/Modal";
+import { ImageBetImport } from "@/components/bets/ImageBetImport";
+import type { ExtractedBetDraft, ExtractedLeg } from "@/lib/bet-image-types";
 import {
   BET_TYPE_LABELS,
   CATEGORY_LABELS,
@@ -131,6 +133,20 @@ function selectionFromPrefill({ match, suggestion }: BetPrefill): SelectionDraft
   return sel;
 }
 
+/** Perna lida do print vira seleção editável (NBA: jogador + estatística + linha). */
+function selectionFromLeg(leg: ExtractedLeg): SelectionDraft {
+  const sel = emptySelection(leg.matchName);
+  sel.entityKind = leg.playerName ? "PLAYER" : "TEAM";
+  sel.entityName = leg.playerName ?? leg.teamName ?? "";
+  sel.marketCategory = leg.marketCategory;
+  sel.market = leg.market;
+  sel.line = numberToInput(leg.line);
+  sel.odd = numberToInput(leg.odd);
+  sel.status = leg.status;
+  sel.extra = { sport: leg.sportLabel, league: leg.league, homeTeam: leg.homeTeam, awayTeam: leg.awayTeam };
+  return sel;
+}
+
 /** Odd total só vira campo preenchido quando difere do produto das odds (odd turbinada / Criar Aposta). */
 function initialTotalOdd(bet: BetView): string {
   if (bet.type === "CRIAR_APOSTA") return numberToInput(bet.totalOdd);
@@ -161,6 +177,7 @@ export function NewBetDialog({
   defaultBankrollId,
   bet,
   prefill,
+  startWithImage = false,
 }: {
   open: boolean;
   onClose: () => void;
@@ -171,6 +188,8 @@ export function NewBetDialog({
   bet?: BetView;
   /** Só na criação: jogo e mercado sugeridos pelo Radar. */
   prefill?: BetPrefill;
+  /** Abre direto no "Salvar por Imagem / Print" (só na criação). */
+  startWithImage?: boolean;
 }) {
   const router = useRouter();
   const isEdit = Boolean(bet);
@@ -202,6 +221,10 @@ export function NewBetDialog({
   const [playersByEvent, setPlayersByEvent] = useState<Record<string, PlayerOption[]>>({});
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  /** "image": só o cartão de leitura do print; "form": formulário de revisão/manual. */
+  const [mode, setMode] = useState<"image" | "form">(startWithImage && !bet ? "image" : "form");
+  const [showImport, setShowImport] = useState(false);
+  const [imageDraft, setImageDraft] = useState<ExtractedBetDraft | null>(null);
 
   const isBuilder = betBuilder && selections.length >= 2;
 
@@ -290,7 +313,39 @@ export function NewBetDialog({
     };
   }, [selections, stake, totalOddInput, isBuilder, unitValue]);
 
+  function applyDraft(draft: ExtractedBetDraft) {
+    const legs = draft.legs.map(selectionFromLeg);
+    const builder = draft.isBetBuilder && legs.length >= 2;
+    const odds = draft.legs.map((l) => l.odd);
+    const product = odds.every((o) => o !== null)
+      ? Math.round(odds.reduce<number>((acc, o) => acc * (o as number), 1) * 100) / 100
+      : null;
+    // Odd total só fica preenchida quando a casa mostra uma diferente do produto (turbinada / Criar Aposta).
+    const keepTotal =
+      draft.totalOdd !== null && (builder || product === null || Math.abs(product - draft.totalOdd) >= 0.01);
+
+    setSelections(legs.length > 0 ? legs : [emptySelection()]);
+    setBetBuilder(builder);
+    setBuilderMatch(builder ? draft.legs[0]?.matchName ?? "" : "");
+    setBuilderPicked(null);
+    setStake(draft.stake !== null ? draft.stake.toFixed(2).replace(".", ",") : "");
+    setTotalOddInput(keepTotal ? numberToInput(draft.totalOdd) : "");
+    setBookmaker(draft.bookmaker ?? "");
+    setImageDraft(draft);
+    setShowImport(false);
+    setMode("form");
+    setError(null);
+    toast.success(
+      draft.partial
+        ? "Print lido em parte. Complete os campos destacados antes de salvar."
+        : `Print lido: ${legs.length} seleç${legs.length === 1 ? "ão" : "ões"}. Revise e salve.`
+    );
+  }
+
   function reset() {
+    setImageDraft(null);
+    setShowImport(false);
+    setMode(startWithImage ? "image" : "form");
     setSelections([emptySelection()]);
     setBetBuilder(false);
     setBuilderMatch("");
@@ -387,6 +442,7 @@ export function NewBetDialog({
           totalOdd: parseDecimal(totalOddInput) ?? undefined,
           bookmaker: bookmaker.trim() || undefined,
           isBetBuilder: isBuilder,
+          fromImage: Boolean(imageDraft),
           selections: selectionsPayload,
         };
 
@@ -425,14 +481,17 @@ export function NewBetDialog({
       open={open}
       onClose={close}
       busy={submitting}
-      title={isEdit ? "Editar aposta" : "Nova Aposta"}
+      title={isEdit ? "Editar aposta" : mode === "image" ? "Salvar por Imagem / Print" : "Nova Aposta"}
       description={
         isEdit
           ? "Corrija stake, odds, casa ou seleções. O resultado de cada perna é mantido; para mudá-lo use Liquidar/Corrigir."
-          : "Registre o bilhete com todas as seleções para alimentar o Raio-X."
+          : mode === "image"
+            ? "Envie o print do bilhete: a leitura preenche jogos, mercados, linhas, odds e valor para você revisar."
+            : "Registre o bilhete com todas as seleções para alimentar o Raio-X."
       }
       className="sm:max-w-3xl"
       footer={
+        mode === "image" ? undefined : (
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <dl className="grid grid-cols-2 gap-x-6 gap-y-1 text-xs sm:grid-cols-4">
             <div>
@@ -486,9 +545,36 @@ export function NewBetDialog({
             </button>
           </div>
         </div>
+        )
       }
     >
-      <form id="new-bet-form" onSubmit={submit} className="space-y-5" noValidate>
+      {!isEdit && mode === "image" && (
+        <ImageBetImport large onDraft={applyDraft} onManual={() => setMode("form")} />
+      )}
+      {!isEdit && mode === "form" && (
+        <div className="mb-5">
+          {imageDraft ? (
+            <ImageDraftBanner draft={imageDraft} onReread={() => setShowImport(true)} />
+          ) : !showImport ? (
+            <button
+              type="button"
+              onClick={() => setShowImport(true)}
+              className="flex w-full items-center gap-2 rounded-xl border border-dashed border-emerald-500/30 bg-emerald-500/5 px-3 py-2.5 text-left text-xs text-zinc-300 transition-colors hover:bg-emerald-500/10 cursor-pointer"
+            >
+              <ScanText className="h-4 w-4 text-emerald-400" />
+              <span>
+                <span className="font-semibold text-emerald-400">Tem o print?</span> Salve por imagem e só revise os campos.
+              </span>
+            </button>
+          ) : null}
+          {showImport && (
+            <div className="mt-3">
+              <ImageBetImport onDraft={applyDraft} />
+            </div>
+          )}
+        </div>
+      )}
+      <form id="new-bet-form" onSubmit={submit} className={cn("space-y-5", mode === "image" && "hidden")} noValidate>
         {/* Banca do bilhete */}
         <div>
           <label className={labelClass} htmlFor="bet-bankroll">
@@ -600,6 +686,11 @@ export function NewBetDialog({
               <div className="mb-2 flex items-center justify-between">
                 <span className="flex items-center gap-2 text-xs font-semibold text-zinc-400">
                   Seleção {i + 1}
+                  {sel.extra?.sport && sel.extra.sport !== "Futebol" && (
+                    <span className="rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[10px] text-amber-400">
+                      {sel.extra.sport === "Basquete" ? "NBA" : sel.extra.sport}
+                    </span>
+                  )}
                   {isEdit && sel.status !== "PENDING" && (
                     <span
                       className={cn(
@@ -849,5 +940,59 @@ function AgendaButton({
       <CalendarSearch className="h-3 w-3" />
       {picked ? "Da agenda" : "Agenda"}
     </button>
+  );
+}
+
+function ImageDraftBanner({ draft, onReread }: { draft: ExtractedBetDraft; onReread: () => void }) {
+  const sports = [...new Set(draft.legs.map((l) => (l.sport === "NBA" ? "NBA" : l.sport === "FOOTBALL" ? "Futebol" : "Outro")))];
+  const players = new Map<string, string[]>();
+  for (const leg of draft.legs) {
+    if (leg.sport === "NBA" && leg.playerName) {
+      players.set(leg.playerName, [...(players.get(leg.playerName) ?? []), leg.market]);
+    }
+  }
+  return (
+    <div
+      className={cn(
+        "rounded-xl border p-3 text-xs",
+        draft.partial ? "border-amber-500/30 bg-amber-500/5" : "border-emerald-500/30 bg-emerald-500/5"
+      )}
+    >
+      <div className="flex items-start justify-between gap-3">
+        <p className="flex items-center gap-1.5 font-semibold text-zinc-100">
+          <ScanText className="h-4 w-4 text-emerald-400" />
+          Lido do print: <span className="tabular-nums">{draft.legs.length}</span> seleç{draft.legs.length === 1 ? "ão" : "ões"} · {sports.join(" + ")}
+          {draft.bookmaker ? ` · ${draft.bookmaker}` : ""}
+        </p>
+        <button
+          type="button"
+          onClick={onReread}
+          className="shrink-0 font-semibold text-emerald-400 hover:text-emerald-300 cursor-pointer"
+        >
+          Ler outro print
+        </button>
+      </div>
+      {players.size > 0 && (
+        <ul className="mt-2 space-y-0.5 text-zinc-300">
+          {[...players].map(([name, lines]) => (
+            <li key={name}>
+              <span className="font-semibold">{name}</span>: <span className="tabular-nums">{lines.join(" · ")}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {(draft.missing.length > 0 || draft.warnings.length > 0) && (
+        <div className="mt-2 flex items-start gap-1.5 text-amber-300">
+          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+          <div>
+            {draft.missing.length > 0 && <p>Complete: {draft.missing.join(", ")}.</p>}
+            {draft.warnings.map((w) => (
+              <p key={w}>{w}</p>
+            ))}
+          </div>
+        </div>
+      )}
+      <p className="mt-2 text-zinc-500">Confira cada campo abaixo antes de registrar. Nada é salvo sem a sua confirmação.</p>
+    </div>
   );
 }

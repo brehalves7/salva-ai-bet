@@ -25,7 +25,11 @@ import {
   Settings2,
   ChevronDown,
   Ticket,
+  ScanText,
+  Sparkles,
 } from "lucide-react";
+import { PlayStyleDialog } from "@/components/dashboard/PlayStyleDialog";
+import type { PlayStyleView } from "@/lib/onboarding";
 import { NewBetDialog } from "@/components/bets/NewBetDialog";
 import { SettleBetDialog } from "@/components/bets/SettleBetDialog";
 import { BankrollDialog } from "@/components/bets/BankrollDialog";
@@ -280,12 +284,18 @@ export function DashboardOverview({
   bankroll: activeBankroll,
   isAll,
   bets,
+  playStyle = null,
+  askPlayStyle = false,
 }: {
   bankrolls: BankrollView[];
   /** Banca ativa (ou todas combinadas quando `isAll`); null se o usuário não tem banca. */
   bankroll: BankrollView | null;
   isAll: boolean;
   bets: BetView[];
+  /** Estilo de jogo do funil Free (Avulso / Banca Definida). */
+  playStyle?: PlayStyleView | null;
+  /** Abre o funil automaticamente (Free que ainda não respondeu nem pulou). */
+  askPlayStyle?: boolean;
 }) {
   const bankroll = activeBankroll ?? MISSING_BANKROLL;
   const canConfigure = Boolean(bankroll.id) && !isAll;
@@ -293,6 +303,9 @@ export function DashboardOverview({
   const [selectedType, setSelectedType] = useState<BetType | "ALL">("ALL");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("ALL");
   const [newBetOpen, setNewBetOpen] = useState(false);
+  const [imageBetOpen, setImageBetOpen] = useState(false);
+  const [playStyleOpen, setPlayStyleOpen] = useState(askPlayStyle);
+  const defaultBankroll = bankrolls.find((b) => b.isDefault) ?? bankrolls[0] ?? null;
   const [bankrollOpen, setBankrollOpen] = useState(false);
   const [settlingId, setSettlingId] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -353,6 +366,24 @@ export function DashboardOverview({
               <BankrollSwitcher bankrolls={bankrolls} activeId={isAll ? ALL_BANKROLLS : bankroll.id} />
             </div>
           )}
+          {defaultBankroll && (playStyle || askPlayStyle) && (
+            <button
+              type="button"
+              onClick={() => setPlayStyleOpen(true)}
+              className="mt-3 inline-flex items-center gap-1.5 rounded-full border border-zinc-800 bg-zinc-900 px-3 py-1 text-xs text-zinc-400 transition-colors hover:text-zinc-200 cursor-pointer"
+            >
+              <Sparkles className="h-3.5 w-3.5 text-emerald-400" />
+              Estilo de jogo:{" "}
+              <span className="font-semibold text-zinc-200">
+                {playStyle?.style === "AVULSO"
+                  ? "Avulso"
+                  : playStyle?.style === "BANCA"
+                    ? "Banca Definida"
+                    : "não definido"}
+              </span>
+              <span className="text-emerald-400">· alterar</span>
+            </button>
+          )}
         </div>
 
         <div className="grid grid-cols-2 gap-2 sm:flex">
@@ -364,6 +395,15 @@ export function DashboardOverview({
           >
             <Plus className="h-4 w-4" />
             <span>Nova Aposta</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setImageBetOpen(true)}
+            disabled={!bankroll.id}
+            className="col-span-2 inline-flex items-center justify-center gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-2.5 text-sm font-semibold text-emerald-400 transition-colors hover:bg-emerald-500/20 disabled:opacity-50 cursor-pointer sm:col-span-1"
+          >
+            <ScanText className="h-4 w-4" />
+            <span>Salvar por print</span>
           </button>
           <button
             type="button"
@@ -573,6 +613,15 @@ export function DashboardOverview({
               </button>
               <button
                 type="button"
+                onClick={() => setImageBetOpen(true)}
+                disabled={!bankroll.id}
+                className="inline-flex items-center justify-center gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-2.5 text-sm font-semibold text-emerald-400 transition-colors hover:bg-emerald-500/20 disabled:opacity-50 cursor-pointer"
+              >
+                <ScanText className="h-4 w-4" />
+                Salvar por print
+              </button>
+              <button
+                type="button"
                 onClick={() => setBankrollOpen(true)}
                 disabled={!canConfigure}
                 className="inline-flex items-center justify-center gap-2 rounded-xl border border-zinc-800 px-4 py-2.5 text-sm font-medium text-zinc-300 transition-colors hover:bg-zinc-800 disabled:opacity-50 cursor-pointer"
@@ -761,6 +810,24 @@ export function DashboardOverview({
           onClose={() => setNewBetOpen(false)}
           bankrolls={bankrolls}
           defaultBankrollId={isAll ? bankrolls[0]?.id : bankroll.id}
+        />
+      )}
+      {imageBetOpen && (
+        <NewBetDialog
+          open
+          startWithImage
+          onClose={() => setImageBetOpen(false)}
+          bankrolls={bankrolls}
+          defaultBankrollId={isAll ? bankrolls[0]?.id : bankroll.id}
+        />
+      )}
+      {playStyleOpen && defaultBankroll && (
+        <PlayStyleDialog
+          open
+          current={playStyle}
+          unitValue={defaultBankroll.unitValue}
+          initialBalance={defaultBankroll.initialBalance}
+          onClose={() => setPlayStyleOpen(false)}
         />
       )}
       {editingBet && (

@@ -25,6 +25,8 @@ export const betBodySchema = z.object({
   bookmaker: z.string().trim().max(60, "Casa de aposta pode ter até 60 caracteres.").nullish(),
   receiptUrl: receiptUrl.nullish(),
   isBetBuilder: z.boolean().optional(),
+  /** Bilhete revisado a partir de um print (grava mediaType IMAGE). */
+  fromImage: z.boolean().optional(),
   selections: z.array(z.unknown()).max(30, "Máximo de 30 seleções por bilhete.").optional(),
 });
 

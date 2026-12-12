@@ -254,4 +254,10 @@ Só planos 100% gratuitos: API-Football/API-Sports (100 req/dia, reset 00:00 UTC
 
 ---
 
+### Salvar por Imagem/Print + Funil Free (Avulso x Banca Definida) ✅ (2026-12-12)
+- `src/lib/bet-image.ts` + `POST /api/bets/extract-image` (multipart `file`, PNG/JPG/WEBP/GIF até 5 MB): Claude (`@anthropic-ai/sdk`, structured outputs) lê o bilhete e devolve rascunho com pernas de Futebol/NBA (props de jogador pontos/rebotes/assistências/PRA viram uma perna cada), odd, stake, casa e avisos; limite `BET_IMAGE_DAILY_LIMIT` (padrão 30/24h via `CrmLog BET_IMAGE_READ`). Nada é gravado sem revisão.
+- Sem `ANTHROPIC_API_KEY` (ou falha/leitura parcial) a rota responde 503/422 com `code` e o painel cai no preenchimento manual; leitura parcial destaca o que falta. NBA sem schema novo: `sport "Basquete"`, `playerName`, `JOGADORES`, `market "Pontos: Mais de 24.5"`, `lineValue`.
+- Painel: botão **Salvar por print** (abre direto no upload/foto/Ctrl+V) e atalho "Tem o print?" no Nova Aposta; `POST /api/bets` aceita `fromImage` e grava `mediaType IMAGE`.
+- Funil Free: `PlayStyleDialog` (auto para FREE/TRIAL que não respondeu) + `PUT /api/onboarding/style` (`AVULSO` → saldo 0 e 1u = entrada típica; `BANCA` → saldo = banca e 1u = stake; `SKIP`), escolha em `CrmLog ONBOARDING_STYLE`, chip "Estilo de jogo · alterar" no painel. Sem mudança de schema nem `db push`.
+
 > O antigo "PR #4" (edição de bilhete, seed e testes com dados reais) foi absorvido pela Etapa 1 acima; seed e agregações no banco ficaram como pendências técnicas.
