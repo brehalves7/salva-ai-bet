@@ -5,13 +5,31 @@ import type { MarketCategory } from "@prisma/client";
 import Link from "next/link";
 import { Plus, Radar } from "lucide-react";
 import { selectionOutcome, ticketOutcome } from "@/lib/metrics";
-import type { BankrollView, BetView, SelectionView } from "@/lib/view-types";
+import type { BankrollView, BetView } from "@/lib/view-types";
 import { BankrollSwitcher } from "@/components/bets/BankrollSwitcher";
 import { normalizeEntityName } from "@/lib/normalize";
 import {
+  formatLineValue,
+  groupByLine,
+  groupByPlayer,
+  groupByStat,
+  lineQueryOf,
+  matchesLine,
+  matchesOutcome,
+  parseLineQuery,
+  sortGroups,
+  STAT_KEYS,
+  STAT_LABELS,
+  toXRayEntries,
+  type XRayGroup,
+} from "@/lib/analytics/xray";
+import {
+  DEFAULT_FILTERS,
   XRayFilterBar,
   type XRayFilters,
 } from "@/components/analytics/XRayFilterBar";
+import { LineComparison, type CompareBy } from "@/components/analytics/LineComparison";
+import { PlayerRanking } from "@/components/analytics/PlayerRanking";
 import { ProbabilityCards } from "@/components/analytics/ProbabilityCards";
 import {
   TopMarketsRanking,
@@ -19,13 +37,7 @@ import {
 } from "@/components/analytics/TopMarketsRanking";
 import { SelectionHistoryTable } from "@/components/analytics/SelectionHistoryTable";
 
-const DEFAULT_FILTERS: XRayFilters = {
-  entityQuery: "",
-  category: "ALL",
-  period: "ALL",
-  oddRange: "ALL",
-  lineRange: "ALL",
-};
+const LINE_MODE_SUFFIX = { EXACT: "", GTE: " ou maior", LTE: " ou menor" } as const;
 
 export function XRayView({
   bets,
@@ -38,17 +50,39 @@ export function XRayView({
   activeBankrollId?: string;
 }) {
   const [filters, setFilters] = useState<XRayFilters>(DEFAULT_FILTERS);
+  const [compareBy, setCompareBy] = useState<CompareBy>("LINE");
   // Referência de tempo fixada na montagem (render precisa ser puro).
   const [now] = useState(() => Date.now());
 
-  const allSelections = useMemo<SelectionView[]>(() => {
-    return bets.flatMap((bet) => bet.selections);
-  }, [bets]);
+  const entries = useMemo(() => toXRayEntries(bets), [bets]);
 
-  const filteredSelections = useMemo(() => {
-    const normalizedQuery = normalizeEntityName(filters.entityQuery);
+  const options = useMemo(() => {
+    const present = new Set(entries.map((e) => e.stat));
+    return {
+      stats: STAT_KEYS.filter((stat) => present.has(stat)),
+      players: groupByPlayer(entries)
+        .map((g) => ({ key: g.key, label: g.label, count: g.entries }))
+        .sort((a, b) => a.label.localeCompare(b.label, "pt-BR")),
+    };
+  }, [entries]);
 
-    return allSelections.filter((sel) => {
+  // Trocar de banca pode tirar da lista o jogador ou mercado escolhido.
+  const active = useMemo<XRayFilters>(
+    () => ({
+      ...filters,
+      player: options.players.some((p) => p.key === filters.player) ? filters.player : "ALL",
+      stat: filters.stat !== "ALL" && options.stats.includes(filters.stat) ? filters.stat : "ALL",
+    }),
+    [filters, options]
+  );
+
+  const query = useMemo(() => parseLineQuery(active.lineQuery), [active.lineQuery]);
+
+  /** Todos os filtros menos mercado, linha buscada e resultado. */
+  const contextEntries = useMemo(() => {
+    const normalizedQuery = normalizeEntityName(active.entityQuery);
+
+    return entries.filter(({ sel, playerKey, odd }) => {
       if (normalizedQuery) {
         const haystacks = [
           sel.normalizedTeamName ?? "",
@@ -61,44 +95,105 @@ export function XRayView({
         }
       }
 
-      if (filters.category !== "ALL" && sel.marketCategory !== filters.category) {
-        return false;
-      }
+      if (active.category !== "ALL" && sel.marketCategory !== active.category) return false;
+      if (active.player !== "ALL" && playerKey !== active.player) return false;
 
-      if (filters.period !== "ALL") {
-        const days =
-          filters.period === "7D" ? 7 : filters.period === "30D" ? 30 : 90;
+      if (active.period !== "ALL") {
+        const days = active.period === "7D" ? 7 : active.period === "30D" ? 30 : 90;
         const cutoff = now - days * 24 * 60 * 60 * 1000;
         if (new Date(sel.createdAt).getTime() < cutoff) return false;
       }
 
-      if (filters.oddRange !== "ALL" && sel.odd === null) return false;
-      const odd = sel.odd ?? 0;
-      if (filters.oddRange === "LOW" && (odd < 1.2 || odd > 1.6)) {
-        return false;
-      }
-      if (filters.oddRange === "MID" && (odd <= 1.6 || odd > 2.0)) {
-        return false;
-      }
-      if (filters.oddRange === "HIGH" && odd <= 2.0) {
-        return false;
-      }
-
-      if (filters.lineRange !== "ALL") {
-        if (sel.lineValue === null) return false;
-        const absLine = Math.abs(sel.lineValue);
-        if (filters.lineRange === "LOW" && absLine > 1.5) return false;
-        if (filters.lineRange === "MID" && (absLine < 2.0 || absLine > 4.5)) {
-          return false;
-        }
-        if (filters.lineRange === "HIGH" && absLine < 5.5) return false;
+      if (active.oddRange !== "ALL") {
+        if (odd === null) return false;
+        if (active.oddRange === "LOW" && (odd < 1.2 || odd > 1.6)) return false;
+        if (active.oddRange === "MID" && (odd <= 1.6 || odd > 2.0)) return false;
+        if (active.oddRange === "HIGH" && odd <= 2.0) return false;
       }
 
       return true;
     });
-  }, [allSelections, filters, now]);
+  }, [entries, active, now]);
+
+  const scopedEntries = useMemo(
+    () =>
+      contextEntries.filter(
+        (e) =>
+          (active.stat === "ALL" || e.stat === active.stat) &&
+          (!query || matchesLine(e, query, active.lineMode))
+      ),
+    [contextEntries, query, active.stat, active.lineMode]
+  );
+
+  const visibleSelections = useMemo(
+    () => scopedEntries.filter((e) => matchesOutcome(e.outcome, active.outcome)).map((e) => e.sel),
+    [scopedEntries, active.outcome]
+  );
+
+  const funnel = useMemo(() => {
+    // As taxas usam acertos e erros; o resultado escolhido só define quem aparece.
+    const visible = (groups: XRayGroup[]) =>
+      sortGroups(
+        groups.filter(
+          (g) =>
+            g.entries >= active.minEntries &&
+            g.items.some((e) => matchesOutcome(e.outcome, active.outcome))
+        ),
+        active.sort
+      );
+    const group = compareBy === "LINE" ? groupByLine : groupByStat;
+    // A linha escolhida aparece junto das outras do mesmo mercado; o mercado, junto dos outros mercados.
+    const comparable =
+      compareBy === "STAT"
+        ? contextEntries
+        : contextEntries.filter(
+            (e) =>
+              (active.stat === "ALL" || e.stat === active.stat) &&
+              (!query || matchesLine(e, query, active.lineMode, true))
+          );
+    const hasValue = query !== null && query.min !== null;
+    const stat = query?.stat ?? (active.stat !== "ALL" ? active.stat : null);
+
+    return {
+      lines: visible(group(comparable)),
+      activeKeys: new Set(
+        compareBy === "LINE"
+          ? hasValue
+            ? scopedEntries.map((e) => e.lineKey)
+            : []
+          : stat
+            ? [stat as string]
+            : []
+      ),
+      players: visible(groupByPlayer(scopedEntries)),
+      withoutPlayer: scopedEntries.filter(
+        (e) => !e.playerKey && matchesOutcome(e.outcome, active.outcome)
+      ).length,
+      scopeLabel: hasValue
+        ? `${stat ? STAT_LABELS[stat] : "linha"} ${formatLineValue(query)}${
+            query.max === null ? LINE_MODE_SUFFIX[active.lineMode] : ""
+          }`
+        : stat && STAT_LABELS[stat],
+    };
+  }, [contextEntries, scopedEntries, query, active, compareBy]);
+
+  const pickLine = (group: XRayGroup) => {
+    const sample = group.items[0];
+    if (funnel.activeKeys.has(group.key)) {
+      // Segundo toque desfaz a escolha.
+      setFilters({ ...active, lineQuery: "", ...(compareBy === "STAT" ? { stat: "ALL" as const } : {}) });
+      return;
+    }
+    setFilters({
+      ...active,
+      stat: sample.stat,
+      lineQuery: compareBy === "LINE" ? lineQueryOf(sample) : "",
+      lineMode: "EXACT",
+    });
+  };
 
   const analytics = useMemo(() => {
+    const filteredSelections = scopedEntries.map((e) => e.sel);
     const settledSelections = filteredSelections.filter(
       (s) => selectionOutcome(s.status) !== null
     );
@@ -181,7 +276,7 @@ export function XRayView({
       marketRanking,
       entityRanking,
     };
-  }, [filteredSelections, bets]);
+  }, [scopedEntries, bets]);
 
   return (
     <div className="space-y-6">
@@ -194,8 +289,8 @@ export function XRayView({
           Raio-X &amp; Probabilidades
         </h1>
         <p className="mt-1 text-sm text-zinc-400">
-          Compare sua taxa real de acerto no campo contra o resultado financeiro
-          dos bilhetes e descubra seus mercados mais lucrativos.
+          Busque uma linha, como 15+ pontos, e veja quem mais acerta, quem não está
+          batendo e quanto isso rendeu nos seus bilhetes.
         </p>
         {bankrolls.length > 0 && (
           <div className="mt-3">
@@ -227,9 +322,11 @@ export function XRayView({
       ) : (
       <>
       <XRayFilterBar
-        filters={filters}
+        filters={active}
         onChange={setFilters}
         onReset={() => setFilters(DEFAULT_FILTERS)}
+        statOptions={options.stats}
+        playerOptions={options.players}
       />
 
       <ProbabilityCards
@@ -242,12 +339,27 @@ export function XRayView({
         multiLegLossCount={analytics.multiLegLossCount}
       />
 
+      <LineComparison
+        groups={funnel.lines}
+        by={compareBy}
+        onByChange={setCompareBy}
+        activeKeys={funnel.activeKeys}
+        onPick={pickLine}
+      />
+
+      <PlayerRanking
+        players={funnel.players}
+        scopeLabel={funnel.scopeLabel}
+        outcome={active.outcome}
+        withoutPlayer={funnel.withoutPlayer}
+      />
+
       <TopMarketsRanking
         marketRanking={analytics.marketRanking}
         entityRanking={analytics.entityRanking}
       />
 
-      <SelectionHistoryTable selections={filteredSelections} />
+      <SelectionHistoryTable selections={visibleSelections} />
       </>
       )}
     </div>

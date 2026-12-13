@@ -273,4 +273,9 @@ Só planos 100% gratuitos: API-Football/API-Sports (100 req/dia, reset 00:00 UTC
 - **Revisão (12/12):** Gemini validado com a chave real (futebol e NBA pela rota, com bilhetes sintéticos); resposta inválida, tempo esgotado ou erro que não é da imagem agora passa para o Claude, com 55s divididos entre os provedores.
 - **Revisão (12/12):** cartão Saldo Avulso e comando `saldo` do bot contam só o que está nos aportes; "Fora dos aportes" igual em todas as telas; bilhetes em cartões abaixo de 1280px e cabeçalho sem quebra.
 
+### Raio-X: funil por linha e jogador ✅ (2026-12-13)
+- `src/lib/analytics/xray.ts` (puro, sem schema novo): lê mercado e linha do texto e de `lineValue`; `15+`, `Mais de 14.5` e linha 15 sem direção são a mesma linha. Busca aceita `15`, `15+ pontos`, `menos de 8,5`, `-1,5` e faixa `10-20`, com critério exata/maior/menor.
+- Filtros combináveis: linha, mercado, jogador, resultado (Todos/Acertos/Erros), 7 ordenações e mínimo de entradas. O filtro de resultado define quem aparece; a taxa continua sobre acertos + erros (VOID, pendente e cashout fora).
+- `LineComparison` (por linha ou mercado) e `PlayerRanking` (maior assertividade x não estão batendo, com cada acerto e erro por linha). R$ e % contam cada bilhete uma vez por grupo.
+
 > O antigo "PR #4" (edição de bilhete, seed e testes com dados reais) foi absorvido pela Etapa 1 acima; seed e agregações no banco ficaram como pendências técnicas.

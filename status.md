@@ -1,10 +1,11 @@
-<!-- handoff: pendente -->
-# Status — Salva Aí Bet  (atualizado em 12/12/2026 19:14 BRT)
+<!-- handoff: retomado -->
+# Status — Salva Aí Bet  (atualizado em 13/12/2026 BRT)
 
 ## Objetivo atual
-Nenhuma tarefa de código aberta. Leitura por Gemini validada com a chave real e modo Avulso (%) revisado no site e no bot.
+Nenhuma tarefa de código aberta. Raio-X com funil por linha e jogador entregue em 13/12.
 
 ## O que já foi feito (com arquivos e commits)
+- 13/12, Raio-X: `src/lib/analytics/xray.ts` (leitura de mercado/linha, busca `15`/`15+ pontos`/`10-20`, agregação e ordenação), `LineComparison.tsx`, `PlayerRanking.tsx`, `GroupStats.tsx` e filtros novos em `XRayFilterBar.tsx`/`XRayView.tsx`. Testado no navegador com banco isolado.
 - a53d0fa: Avulso por porcentagem. fd70e05: leitura de print com Gemini como padrão. 8ef52ea: aposta por imagem e funil Free.
 - 40cfd78 (master, já no GitHub): os itens abaixo. Gemini validado com a chave real: formato novo da chave aceito no header `x-goog-api-key`, `gemini-3.5-flash-lite` leu bilhetes sintéticos de futebol e NBA pela rota (1,6 a 3,7 s) e recusou imagem que não é bilhete.
 - `src/lib/bet-image.ts`: tempo dividido entre provedores (55 s no total) e falha/JSON inválido/erro 400 que não é da imagem passa para o outro provedor.
@@ -26,6 +27,7 @@ Nenhuma tarefa de código aberta. Leitura por Gemini validada com a chave real e
 - Nesta máquina o build leva ~13 min e o eslint ~5 min.
 
 ## Avisos (bugs conhecidos, coisas a não fazer)
+- Raio-X: linha inteira sem direção ("Pontos", 15) é lida como 15+; a taxa ignora VOID, pendente e cashout; R$ soma o bilhete inteiro (uma vez por grupo), então múltiplas aparecem em mais de um jogador. Nomes diferentes do mesmo jogador ("Vini Jr" e "Vinícius Júnior") não são unidos.
 - % do saldo = stake ÷ saldo na hora (gravado); % do dia = stake ÷ (saldo de ontem + aportes do dia). Sem base aparece "—".
 - Saque/retirada não existe no Avulso: o saldo que sobra passa para o dia seguinte.
 - Apostas anteriores ao Avulso, ou feitas na Banca Definida, ficam como "Fora dos aportes": contam no ROI, não no saldo.
