@@ -9,6 +9,9 @@ interface ProbabilityCardsProps {
   ticketHits: number;
   ticketTotal: number;
   multiLegLossCount: number;
+  /** A mesma aposta no mesmo jogo contada uma vez. */
+  uniqueHits: number;
+  uniqueTotal: number;
 }
 
 export function ProbabilityCards({
@@ -19,6 +22,8 @@ export function ProbabilityCards({
   ticketHits,
   ticketTotal,
   multiLegLossCount,
+  uniqueHits,
+  uniqueTotal,
 }: ProbabilityCardsProps) {
   const gap = fieldHitRate - ticketHitRate;
 
@@ -72,6 +77,12 @@ export function ProbabilityCards({
             Mede se o seu palpite aconteceu em campo, mesmo quando outra perna
             de uma dupla, tripla ou múltipla falhou.
           </p>
+          {uniqueTotal > 0 && uniqueTotal < fieldTotal && (
+            <p className="mt-1 text-xs tabular-nums text-zinc-400">
+              Sem repetir a mesma aposta em vários bilhetes: {uniqueHits} de {uniqueTotal} (
+              {formatPercent((uniqueHits / uniqueTotal) * 100)}).
+            </p>
+          )}
         </div>
 
         {/* Card 2: Taxa de Acerto do Bilhete (Financeiro) */}

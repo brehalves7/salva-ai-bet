@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { logServerError } from "@/lib/log";
 import prisma from "@/lib/prisma";
 import { jsonError, requireApiUser } from "@/lib/api-session";
 import {
@@ -41,7 +42,7 @@ export async function PATCH(req: NextRequest, ctx: RouteContext<"/api/selections
     return NextResponse.json({ ok: true, bet });
   } catch (error) {
     if (error instanceof BetValidationError) return jsonError(error.message, error.status);
-    console.error("[api/selections/[id] PATCH] Error:", error);
+    logServerError("[api/selections/[id] PATCH]", error);
     return jsonError("Erro interno ao liquidar seleção.", 500);
   }
 }

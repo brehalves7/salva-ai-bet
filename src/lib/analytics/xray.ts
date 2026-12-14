@@ -1,6 +1,7 @@
 import type { BetStatus, MarketCategory } from "@prisma/client";
 import { selectionOutcome } from "@/lib/metrics";
 import { normalizeEntityName } from "@/lib/normalize";
+import { gameKeyOf, isNbaMatch, teamRef, teamsOfMatch, type TeamRef } from "@/lib/analytics/teams";
 import type { BetView, SelectionView } from "@/lib/view-types";
 
 /**
@@ -19,7 +20,7 @@ export const STAT_LABELS = {
   PTS_REB: "Pts + Reb",
   PTS_AST: "Pts + Ast",
   REB_AST: "Reb + Ast",
-  THREES: "Cestas de 3",
+  THREES: "Bolas de 3",
   STEALS: "Roubos",
   BLOCKS: "Tocos",
   DOUBLE_DOUBLE: "Duplo-duplo",
@@ -45,6 +46,21 @@ export const STAT_LABELS = {
 export type StatKey = keyof typeof STAT_LABELS;
 export const STAT_KEYS = Object.keys(STAT_LABELS) as StatKey[];
 
+/** Mercados que só existem no basquete: valem mesmo quando o esporte ficou no padrão "Futebol". */
+const BASKETBALL_STATS = new Set<StatKey>([
+  "POINTS",
+  "REBOUNDS",
+  "PRA",
+  "PTS_REB",
+  "PTS_AST",
+  "REB_AST",
+  "THREES",
+  "STEALS",
+  "BLOCKS",
+  "DOUBLE_DOUBLE",
+  "GAME_POINTS",
+]);
+
 /** Minúsculas, sem acento e com vírgula decimal virando ponto. */
 const fold = (text: string) =>
   text
@@ -58,7 +74,7 @@ const fold = (text: string) =>
 /** Mercado citado num texto já passado por `fold`; null quando nada é reconhecido. */
 function statFromText(t: string): StatKey | null {
   if (/\b(duplo|triplo)[ -]duplo\b|\b(double|triple)[ -]double\b/.test(t)) return "DOUBLE_DOUBLE";
-  if (/\b(cestas?|bolas?|arremessos?|triplos?)( convertid[ao]s)? de (3|tres)\b|\b3-?(pt|pm)\b|\bthrees?\b|\btriplos\b/.test(t)) {
+  if (/\b(cestas?|bolas?|arremessos?|triplos?)( convertid[ao]s)? de (3|tres)\b|\b3-?(pts?|ptm|pm)\b|\bthrees?\b|\btriplos\b/.test(t)) {
     return "THREES";
   }
 
@@ -137,7 +153,7 @@ const UNDER_NUM = new RegExp(String.raw`(?:\b|^|\s)${UNDER_WORDS} ?${NUM}`);
 const EXACT_NUM = new RegExp(String.raw`\b(?:exatamente|exato) ?${NUM}`);
 const PLUS_PREFIX = new RegExp(String.raw`(?:^|\s)\+${NUM}`);
 const NUM_BEFORE_STAT = new RegExp(
-  String.raw`(?:^|\s)${NUM} (?:pontos?|pts?|rebotes?|rebs?|assistencias?|asts?|pra|gols?|escanteios?|cartoes|cartao|chutes?|finalizac|faltas?|desarmes?|passes|defesas?|roubos?|tocos?)`
+  String.raw`(?:^|\s)${NUM} (?:pontos?|pts?|rebotes?|rebs?|assistencias?|asts?|pra|gols?|escanteios?|cartoes|cartao|chutes?|finalizac|faltas?|desarmes?|passes|defesas?|roubos?|tocos?|bolas?|cestas?|triplos?)`
 );
 
 interface ReadLine {
@@ -147,10 +163,17 @@ interface ReadLine {
   atLeast: boolean;
 }
 
-function readLine(t: string): ReadLine {
+/** Em "2+ bolas de 3", o 3 é o nome do mercado, não a linha. */
+const withoutThreesName = (t: string) =>
+  t
+    .replace(/\b(cestas?|bolas?|arremessos?|triplos?)( convertid[ao]s)? de (?:3|tres)(?: pontos?)?\b/g, "$1")
+    .replace(/\b3-?(?:pts?|ptm|pm)\b/g, "bolas");
+
+function readLine(raw: string): ReadLine {
+  const t = withoutThreesName(raw);
   let m = PLUS_SUFFIX.exec(t);
   if (m) return { direction: "OVER", value: Number(m[1]), atLeast: true };
-  m = new RegExp(String.raw`${NUM} ou mais\b`).exec(t);
+  m = new RegExp(String.raw`${NUM}(?: [a-z]+){0,2} ou mais\b`).exec(t);
   if (m) return { direction: "OVER", value: Number(m[1]), atLeast: true };
   m = OVER_NUM.exec(t);
   if (m) return { direction: "OVER", value: Number(m[1]), atLeast: AT_LEAST.test(m[0]) };
@@ -186,6 +209,14 @@ export interface XRayEntry {
   lineKey: string;
   lineLabel: string;
   playerKey: string | null;
+  /** Os dois times do confronto; vazio quando o nome do jogo não permite saber. */
+  matchTeams: TeamRef[];
+  /** Time apostado, quando foi informado na seleção. */
+  team: TeamRef | null;
+  /** Confronto + dia. */
+  gameKey: string;
+  /** Mesma aposta no mesmo jogo, em quantos bilhetes for. */
+  pickKey: string;
   /** Odd da perna; em bilhete simples sem odd na perna, a do bilhete. */
   odd: number | null;
   outcome: "hit" | "miss" | null;
@@ -228,15 +259,28 @@ export function toXRayEntry(sel: SelectionView, bet: BetView): XRayEntry {
   }
 
   const lineLabel = lineLabelOf(stat, direction, mark, sel);
+  const lineKey = `${stat}|${fold(lineLabel)}`;
+  const playerKey = sel.normalizedPlayerName || normalizeEntityName(sel.playerName) || null;
+  const basketball =
+    BASKETBALL_STATS.has(stat) || /basq|basket|nba/i.test(`${sel.sport} ${sel.league ?? ""}`) || isNbaMatch(sel);
+  const matchTeams = teamsOfMatch(sel, basketball);
+  const team = teamRef(sel.teamName, basketball);
+  const gameKey = gameKeyOf(sel.matchName, matchTeams, sel.createdAt);
+  // Sem jogador, o texto do mercado separa apostas diferentes que caem na mesma linha ("Resultado").
+  const who = playerKey ?? `${team?.key ?? ""}|${text}`;
   return {
     sel,
     bet,
     stat,
     direction,
     mark,
-    lineKey: `${stat}|${fold(lineLabel)}`,
+    lineKey,
     lineLabel,
-    playerKey: sel.normalizedPlayerName || normalizeEntityName(sel.playerName) || null,
+    playerKey,
+    matchTeams,
+    team,
+    gameKey,
+    pickKey: `${gameKey}|${who}|${lineKey}`,
     odd: sel.odd ?? (bet.selections.length === 1 ? bet.totalOdd : null),
     outcome: selectionOutcome(sel.status),
   };
@@ -332,13 +376,70 @@ export function matchesLine(
   return mark === value || mark === low;
 }
 
+// ─── Jogada única ─────────────────────────────────────────────────────────────
+
+/** A mesma linha do mesmo jogador (ou time) em um jogo, junto de todos os bilhetes em que entrou. */
+export interface XRayPick {
+  key: string;
+  gameKey: string;
+  entries: XRayEntry[];
+  tickets: number;
+  outcome: "hit" | "miss" | null;
+  /** Marcada como acerto em um bilhete e erro em outro: fica fora da taxa. */
+  conflict: boolean;
+}
+
+export function uniquePicks(entries: XRayEntry[]): XRayPick[] {
+  const map = new Map<string, XRayEntry[]>();
+  for (const e of entries) {
+    const list = map.get(e.pickKey);
+    if (list) list.push(e);
+    else map.set(e.pickKey, [e]);
+  }
+  return Array.from(map, ([key, items]) => {
+    const hit = items.some((e) => e.outcome === "hit");
+    const miss = items.some((e) => e.outcome === "miss");
+    return {
+      key,
+      gameKey: items[0].gameKey,
+      entries: items,
+      tickets: new Set(items.map((e) => e.bet.id)).size,
+      outcome: hit === miss ? null : hit ? ("hit" as const) : ("miss" as const),
+      conflict: hit && miss,
+    };
+  });
+}
+
+/** "Fez 8+ pontos neste jogo"; linhas sem "N+" usam o nome da linha. */
+export function pickSentence({ entries, outcome, conflict }: XRayPick): string {
+  const [{ stat, direction, mark, playerKey, lineLabel }] = entries;
+  if (conflict) return `${lineLabel}: resultado diferente entre os bilhetes`;
+  if (outcome === null) return `${lineLabel}: sem resultado`;
+  const hit = outcome === "hit";
+  if (playerKey && direction === "OVER" && mark !== null && Math.abs(mark % 1) === 0.5) {
+    const label = STAT_LABELS[stat];
+    const name = label.includes("+") ? label : label.charAt(0).toLowerCase() + label.slice(1);
+    return `${hit ? "Fez" : "Não fez"} ${Math.ceil(mark)}+ ${name} neste jogo`;
+  }
+  return `${lineLabel}: ${hit ? "bateu" : "não bateu"} neste jogo`;
+}
+
 // ─── Agregação ────────────────────────────────────────────────────────────────
 
 export interface XRayStats {
+  /** Seleções somando todos os bilhetes (exposição). */
   entries: number;
+  /** Jogadas únicas: a mesma linha no mesmo jogo conta uma vez. */
+  picks: number;
+  /** Jogos únicos. */
+  games: number;
+  /** Acertos e erros por jogada única. */
   hits: number;
   misses: number;
-  /** Anuladas, pendentes e cashout: fora da taxa. */
+  /** Acertos e erros contando cada bilhete. */
+  ticketHits: number;
+  ticketMisses: number;
+  /** Jogadas únicas anuladas, pendentes ou com resultado divergente: fora da taxa. */
   neutral: number;
   /** null quando nada foi liquidado (evita divisão por zero). */
   rate: number | null;
@@ -347,34 +448,40 @@ export interface XRayStats {
   profit: number;
   /** Lucro ÷ valor apostado (sem VOID); null sem volume. */
   roi: number | null;
+  /** Lucro médio por bilhete liquidado (sem VOID); null sem bilhete. */
+  avgProfit: number | null;
 }
 
 export function summarize(entries: XRayEntry[]): XRayStats {
-  let hits = 0;
-  let misses = 0;
-  const bets = new Map<string, BetView>();
-  for (const e of entries) {
-    if (e.outcome === "hit") hits += 1;
-    else if (e.outcome === "miss") misses += 1;
-    bets.set(e.bet.id, e.bet);
-  }
+  const picks = uniquePicks(entries);
+  const hits = picks.filter((p) => p.outcome === "hit").length;
+  const misses = picks.filter((p) => p.outcome === "miss").length;
+  const bets = new Map(entries.map((e) => [e.bet.id, e.bet]));
   let profit = 0;
   let staked = 0;
+  let paidTickets = 0;
   for (const bet of bets.values()) {
     if (bet.status === "PENDING") continue;
     profit += bet.profit;
-    if (bet.status !== "VOID") staked += bet.stake;
+    if (bet.status === "VOID") continue;
+    staked += bet.stake;
+    paidTickets += 1;
   }
   const settled = hits + misses;
   return {
     entries: entries.length,
+    picks: picks.length,
+    games: new Set(picks.map((p) => p.gameKey)).size,
     hits,
     misses,
-    neutral: entries.length - settled,
+    ticketHits: entries.filter((e) => e.outcome === "hit").length,
+    ticketMisses: entries.filter((e) => e.outcome === "miss").length,
+    neutral: picks.length - settled,
     rate: settled > 0 ? (hits / settled) * 100 : null,
     tickets: bets.size,
     profit: Math.round(profit * 100) / 100,
     roi: staked > 0 ? (profit / staked) * 100 : null,
+    avgProfit: paidTickets > 0 ? profit / paidTickets : null,
   };
 }
 
@@ -406,6 +513,83 @@ export const groupByStat = (entries: XRayEntry[]) => groupBy(entries, (e) => e.s
 export const groupByPlayer = (entries: XRayEntry[]) =>
   groupBy(entries, (e) => e.playerKey, (e) => e.sel.playerName?.trim() || e.playerKey || "");
 
+// ─── Times ────────────────────────────────────────────────────────────────────
+
+export interface TeamIndex {
+  /** Time de cada jogador, quando dá para afirmar. */
+  ofPlayer: Map<string, TeamRef>;
+  /** Times da seleção; jogador sem time confirmado fica nos dois do confronto. */
+  teamsOf: (entry: XRayEntry) => TeamRef[];
+}
+
+/**
+ * A aposta em jogador não guarda o time dele. Ordem: time escrito em alguma
+ * seleção, único time em comum entre confrontos diferentes e, por fim, o elenco
+ * já em cache, desde que o time esteja em algum jogo apostado.
+ */
+export function indexTeams(entries: XRayEntry[], roster: Record<string, string> = {}): TeamIndex {
+  const byPlayer = new Map<string, XRayEntry[]>();
+  for (const e of entries) {
+    if (!e.playerKey) continue;
+    const list = byPlayer.get(e.playerKey);
+    if (list) list.push(e);
+    else byPlayer.set(e.playerKey, [e]);
+  }
+
+  const ofPlayer = new Map<string, TeamRef>();
+  for (const [player, items] of byPlayer) {
+    const matchups = new Map<string, TeamRef[]>();
+    for (const { matchTeams } of items) {
+      if (matchTeams.length === 2) matchups.set(matchTeams.map((t) => t.key).sort().join("|"), matchTeams);
+    }
+    const games = Array.from(matchups.values());
+    const common = (games[0] ?? []).filter((t) => games.every((g) => g.some((o) => o.key === t.key)));
+    const rosterKeys = [true, false].map((basketball) => teamRef(roster[player], basketball)?.key);
+    const team =
+      items.find((e) => e.team)?.team ??
+      (games.length > 1 && common.length === 1 ? common[0] : undefined) ??
+      games.flat().find((t) => rosterKeys.includes(t.key));
+    if (team) ofPlayer.set(player, team);
+  }
+
+  return {
+    ofPlayer,
+    teamsOf: (e) => {
+      const team = e.playerKey ? e.team ?? ofPlayer.get(e.playerKey) : e.team;
+      return team ? [team] : e.matchTeams;
+    },
+  };
+}
+
+export interface XRayTeam extends XRayGroup {
+  players: (XRayGroup & { confirmed: boolean })[];
+  /** Apostas no time ou no jogo, sem jogador. */
+  ownItems: XRayEntry[];
+}
+
+/** Times → jogadores → bilhetes. Aposta no jogo (gols, escanteios) entra nos dois times. */
+export function groupByTeam(entries: XRayEntry[], index: TeamIndex): XRayTeam[] {
+  const map = new Map<string, { label: string; items: XRayEntry[] }>();
+  for (const e of entries) {
+    for (const team of index.teamsOf(e)) {
+      const group = map.get(team.key);
+      if (group) group.items.push(e);
+      else map.set(team.key, { label: team.label, items: [e] });
+    }
+  }
+  return Array.from(map, ([key, { label, items }]) => ({
+    key,
+    label,
+    items,
+    ...summarize(items),
+    players: sortGroups(groupByPlayer(items), "ENTRIES").map((p) => ({
+      ...p,
+      confirmed: index.ofPlayer.get(p.key)?.key === key,
+    })),
+    ownItems: items.filter((e) => !e.playerKey),
+  }));
+}
+
 // ─── Ordenação ────────────────────────────────────────────────────────────────
 
 export const SORT_LABELS = {
@@ -421,7 +605,7 @@ export const SORT_LABELS = {
 export type XRaySort = keyof typeof SORT_LABELS;
 
 /** Grupos sem nada liquidado vão para o fim nas ordenações por taxa. */
-export function sortGroups(groups: XRayGroup[], sort: XRaySort): XRayGroup[] {
+export function sortGroups<T extends XRayGroup>(groups: T[], sort: XRaySort): T[] {
   const byRate = (a: XRayGroup, b: XRayGroup, dir: 1 | -1) => {
     if (a.rate === null || b.rate === null) return a.rate === b.rate ? 0 : a.rate === null ? 1 : -1;
     return (a.rate - b.rate) * dir;
@@ -439,6 +623,96 @@ export function sortGroups(groups: XRayGroup[], sort: XRaySort): XRayGroup[] {
     (a, b) => compare[sort](a, b) || b.entries - a.entries || a.label.localeCompare(b.label, "pt-BR")
   );
 }
+
+// ─── Estilo do jogador e médias ───────────────────────────────────────────────
+
+/** Com menos jogadas únicas liquidadas que isso, a taxa aparece com aviso e perde prioridade nos destaques. */
+export const SMALL_SAMPLE = 5;
+
+export const settledOf = (stats: XRayStats) => stats.hits + stats.misses;
+export const isSmallSample = (stats: XRayStats) => settledOf(stats) < SMALL_SAMPLE;
+export const isBeating = (rate: number | null) => rate !== null && rate >= 50;
+
+/** Valor médio das linhas ("15+" conta como 14,5); null quando nenhuma tem valor. */
+export function averageMark(entries: XRayEntry[]): number | null {
+  const marks = uniquePicks(entries).flatMap(({ entries: [{ mark }] }) => (mark === null ? [] : [mark]));
+  return marks.length > 0 ? marks.reduce((sum, mark) => sum + mark, 0) / marks.length : null;
+}
+
+export interface PlayerStyle {
+  /** Mercados do jogador, do mais para o menos apostado. */
+  stats: XRayGroup[];
+  /** Mercado(s) com mais jogadas únicas; mais de um quando há empate. */
+  leaders: XRayGroup[];
+  /** Fatia das jogadas únicas que está em cada mercado líder (%). */
+  share: number;
+}
+
+/** Estilo = onde estão as apostas do usuário naquele jogador, não a estatística real dele em quadra. */
+export function playerStyle(items: XRayEntry[]): PlayerStyle {
+  const stats = sortGroups(groupByStat(items), "ENTRIES").sort((a, b) => b.picks - a.picks);
+  const top = stats[0]?.picks ?? 0;
+  const total = stats.reduce((sum, g) => sum + g.picks, 0);
+  return {
+    stats,
+    leaders: stats.filter((g) => g.picks === top),
+    share: total > 0 ? (top / total) * 100 : 0,
+  };
+}
+
+/** "Quem mais acerta", "quem mais erra" e "quem não bate"; amostra pequena só depois das confiáveis. */
+export function highlightPlayers(players: XRayGroup[], kind: "BEST" | "MISSES" | "COLD"): XRayGroup[] {
+  if (kind === "MISSES") return sortGroups(players.filter((p) => p.misses > 0), "MISSES");
+  const beating = kind === "BEST";
+  const ranked = sortGroups(
+    players.filter((p) => p.rate !== null && isBeating(p.rate) === beating),
+    beating ? "RATE_DESC" : "RATE_ASC"
+  );
+  return [...ranked.filter((p) => !isSmallSample(p)), ...ranked.filter(isSmallSample)];
+}
+
+export interface PlayerAverage extends XRayStats {
+  players: XRayGroup[];
+  avgMark: number | null;
+  /** Só há com o que comparar quando dois ou mais jogadores têm resultado. */
+  comparable: boolean;
+}
+
+export interface StatAverage extends PlayerAverage {
+  stat: StatKey;
+}
+
+export interface PlayerAverages {
+  overall: PlayerAverage;
+  /** Do mercado mais apostado para o menos. */
+  stats: StatAverage[];
+}
+
+function averageOf(entries: XRayEntry[]): PlayerAverage {
+  const players = groupByPlayer(entries);
+  return {
+    ...summarize(entries),
+    players,
+    avgMark: averageMark(entries),
+    comparable: players.filter((p) => p.rate !== null).length > 1,
+  };
+}
+
+/** Médias das apostas em jogadores, no geral e por mercado (seleções de time ou jogo não entram). */
+export function playerAverages(entries: XRayEntry[]): PlayerAverages {
+  const withPlayer = entries.filter((e) => e.playerKey);
+  return {
+    overall: averageOf(withPlayer),
+    stats: sortGroups(groupByStat(withPlayer), "ENTRIES").map((g) => ({
+      stat: g.items[0].stat,
+      ...averageOf(g.items),
+    })),
+  };
+}
+
+/** Diferença para a média em pontos percentuais; null quando a comparação não faz sentido. */
+export const rateDelta = (stats: XRayStats, average: PlayerAverage | undefined): number | null =>
+  average?.comparable && stats.rate !== null && average.rate !== null ? stats.rate - average.rate : null;
 
 export type OutcomeFilter = "ALL" | "HIT" | "MISS";
 

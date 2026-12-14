@@ -1,8 +1,13 @@
+"use client";
+
+import { useState } from "react";
 import type { SelectionView } from "@/lib/view-types";
 import { MARKET_CATEGORY_LABELS } from "@/components/analytics/XRayFilterBar";
-import { formatOdd } from "@/lib/utils";
+import { cn, formatOdd } from "@/lib/utils";
 import { BET_TYPE_LABELS } from "@/lib/bet-ui";
-import { Check, X, Clock, RotateCcw } from "lucide-react";
+import { Check, ChevronDown, X, Clock, RotateCcw } from "lucide-react";
+
+const PAGE = 20;
 
 interface SelectionHistoryTableProps {
   selections: SelectionView[];
@@ -52,7 +57,7 @@ export function SelectionStatusBadge({ status }: { status: SelectionView["status
     );
   }
   return (
-    <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/30 bg-amber-500/15 px-2.5 py-0.5 text-[11px] font-bold text-amber-400">
+    <span className="inline-flex items-center gap-1 rounded-full border border-zinc-700 bg-zinc-800 px-2.5 py-0.5 text-[11px] font-bold text-zinc-300">
       <Clock className="h-3 w-3" /> PENDENTE
     </span>
   );
@@ -133,24 +138,30 @@ function TicketStatusCell({ sel }: { sel: SelectionView }) {
 export function SelectionHistoryTable({
   selections,
 }: SelectionHistoryTableProps) {
+  const [open, setOpen] = useState(false);
+  const [limit, setLimit] = useState(PAGE);
+
   return (
     <div className="rounded-2xl border border-zinc-800 bg-zinc-900/80 overflow-hidden">
-      <div className="border-b border-zinc-800 p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
-        <div>
-          <h3 className="text-base font-semibold text-zinc-50">
-            Histórico Granular de Seleções
-          </h3>
-          <p className="text-xs text-zinc-400">
-            100% das pernas registradas com comparação direta entre acerto no
-            campo e resultado financeiro do bilhete.
-          </p>
-        </div>
-        <span className="text-xs font-mono text-zinc-400 tabular-nums">
-          {selections.length} seleções exibidas
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+        className="flex w-full cursor-pointer items-center justify-between gap-4 p-5 text-left"
+      >
+        <span className="min-w-0">
+          <span className="block text-base font-semibold text-zinc-50">Histórico de seleções</span>
+          <span className="block text-xs text-zinc-400">
+            Todas as pernas dos filtros atuais, uma por linha. Os blocos acima já resumem estes registros.
+          </span>
         </span>
-      </div>
+        <span className="flex shrink-0 items-center gap-2 text-xs tabular-nums text-zinc-400">
+          {selections.length} {selections.length === 1 ? "seleção" : "seleções"}
+          <ChevronDown className={cn("h-4 w-4 text-zinc-500 transition-transform", open && "rotate-180")} />
+        </span>
+      </button>
 
-      <div className="overflow-x-auto">
+      <div className={cn("overflow-x-auto border-t border-zinc-800", !open && "hidden")}>
         <table className="w-full text-left text-xs">
           <thead className="border-b border-zinc-800 bg-zinc-950/60 text-[11px] uppercase tracking-wider text-zinc-500">
             <tr>
@@ -177,7 +188,7 @@ export function SelectionHistoryTable({
                 </td>
               </tr>
             ) : (
-              selections.map((sel) => (
+              selections.slice(0, limit).map((sel) => (
                 <tr
                   key={sel.id}
                   className="hover:bg-zinc-950/50 transition-colors"
@@ -225,6 +236,15 @@ export function SelectionHistoryTable({
           </tbody>
         </table>
       </div>
+      {open && selections.length > limit && (
+        <button
+          type="button"
+          onClick={() => setLimit((n) => n + PAGE)}
+          className="w-full cursor-pointer border-t border-zinc-800 px-5 py-3 text-xs font-semibold text-zinc-300 transition-colors hover:text-white"
+        >
+          Ver mais seleções ({selections.length - limit})
+        </button>
+      )}
     </div>
   );
 }

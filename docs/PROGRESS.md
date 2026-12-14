@@ -278,4 +278,21 @@ Só planos 100% gratuitos: API-Football/API-Sports (100 req/dia, reset 00:00 UTC
 - Filtros combináveis: linha, mercado, jogador, resultado (Todos/Acertos/Erros), 7 ordenações e mínimo de entradas. O filtro de resultado define quem aparece; a taxa continua sobre acertos + erros (VOID, pendente e cashout fora).
 - `LineComparison` (por linha ou mercado) e `PlayerRanking` (maior assertividade x não estão batendo, com cada acerto e erro por linha). R$ e % contam cada bilhete uma vez por grupo.
 
+### Raio-X: estilo do jogador, médias e assertividade ✅ (2026-12-14)
+- Estilo por jogador (mercado predominante e fatia das entradas) e painel "Estilo e médias por mercado" (`PlayerAveragesPanel`): acerto, linha média e resultado por bilhete do jogador x média, sem mexer no schema.
+- Destaques "Quem mais acerta", "Quem mais erra" e "Quem não bate"; menos de 5 seleções liquidadas mostra "amostra pequena" e perde prioridade. Sem outro jogador no mercado não há comparação.
+- Isolamento revisado e testado com duas contas (banca alheia na URL e no cookie, API e sem login); o Raio-X não lê `demo-data` nem usa cache. `src/lib/log.ts` tira dados da aposta dos logs de erro.
+
+### Raio-X: bilhetes múltiplos e jogador por mercado ✅ (2026-12-14)
+- Origem dos dados: o Raio-X só lê apostas gravadas no banco pelo usuário logado (nenhuma amostra injetada). A lista granular, que crescia a cada perna, virou "Histórico de seleções" recolhido e paginado.
+- `src/lib/analytics/multiples.ts` + `MultiplesFunnel`: visão geral, quanto faltou nos perdidos e mercados que derrubam, e cada bilhete com placar ("3 de 5") e pernas por jogo. Anulada e pendente ficam fora do placar, com aviso.
+- Jogador com cartões por mercado (Pontos, Rebotes, Assistências, Bolas de 3, PRA e outros) que filtram as linhas; "2+ bolas de 3" e "15 pontos ou mais" agora são lidos com a linha certa.
+- Fallback: múltipla salva sem pernas (ou com uma só) aparece como "Sem placar", com aviso de como completar; conta em bilhetes e R$, nunca no placar nem nos mercados que derrubam.
+
+### Raio-X: bilhetes, jogo único, times e jogos de hoje ✅ (2026-12-14)
+- Bilhetes (simples e múltiplos) em Acertados, Perdidos e Parciais, com odd do bilhete e de cada perna. Verde só para acerto, vermelho só para erro, cinza para pendente/void; "14 erros em 22" virou "14 erros · 8 acertos".
+- Síntese por jogo (`uniquePicks`): mesma linha do jogador no mesmo confronto e dia conta uma vez na taxa; ao lado, em quantos bilhetes entrou. Resultado divergente entre bilhetes fica fora da taxa.
+- `TeamFunnel`: Times → jogadores → jogos e bilhetes, com filtro por time. Como a aposta não grava o time do jogador, ele é deduzido dos confrontos e dos elencos em cache; sem certeza, "time a confirmar".
+- `TodayPanel`: cruza o histórico com a agenda de hoje pela rota `/api/sports/matches` (mesmo cache, cota e DEMO do Radar); jogo de demonstração aparece marcado.
+
 > O antigo "PR #4" (edição de bilhete, seed e testes com dados reais) foi absorvido pela Etapa 1 acima; seed e agregações no banco ficaram como pendências técnicas.

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { Prisma } from "@prisma/client";
+import { logServerError } from "@/lib/log";
 import prisma from "@/lib/prisma";
 import { jsonError, requireApiUser } from "@/lib/api-session";
 import {
@@ -131,7 +132,7 @@ export async function PATCH(req: NextRequest, ctx: RouteContext<"/api/bets/[id]"
     return NextResponse.json({ ok: true, bet });
   } catch (error) {
     if (error instanceof BetValidationError) return jsonError(error.message, error.status);
-    console.error("[api/bets/[id] PATCH] Error:", error);
+    logServerError("[api/bets/[id] PATCH]", error);
     return jsonError("Erro interno ao editar aposta.", 500);
   }
 }
@@ -152,7 +153,7 @@ export async function DELETE(req: NextRequest, ctx: RouteContext<"/api/bets/[id]
 
     return NextResponse.json({ ok: true, deletedId: id });
   } catch (error) {
-    console.error("[api/bets/[id] DELETE] Error:", error);
+    logServerError("[api/bets/[id] DELETE]", error);
     return jsonError("Erro interno ao excluir aposta.", 500);
   }
 }

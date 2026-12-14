@@ -1,5 +1,6 @@
 import type { MarketCategory } from "@prisma/client";
 import { Trophy, Users } from "lucide-react";
+import { HitsOf, rateTone, SplitBar } from "@/components/analytics/GroupStats";
 import { MARKET_CATEGORY_LABELS } from "@/components/analytics/XRayFilterBar";
 import { formatPercent } from "@/lib/utils";
 
@@ -51,18 +52,11 @@ export function TopMarketsRanking({
                       : item.label}
                   </span>
                   <span className="tabular-nums text-zinc-400">
-                    <strong className="text-emerald-400">
-                      {formatPercent(item.rate)}
-                    </strong>{" "}
-                    ({item.hits}/{item.total})
+                    <HitsOf hits={item.hits} total={item.total} />{" "}
+                    <strong className={rateTone(item.rate)}>{formatPercent(item.rate)}</strong>
                   </span>
                 </div>
-                <div className="h-1.5 w-full rounded-full bg-zinc-800 overflow-hidden">
-                  <div
-                    className="h-full rounded-full bg-emerald-500"
-                    style={{ width: `${Math.min(100, item.rate)}%` }}
-                  />
-                </div>
+                <SplitBar rate={item.rate} />
               </div>
             ))}
           </div>
@@ -78,7 +72,7 @@ export function TopMarketsRanking({
               Times &amp; Jogadores em Destaque
             </h3>
             <p className="text-xs text-zinc-500 mt-0.5">
-              Agregado automaticamente via normalização de entidades
+              A mesma aposta no mesmo jogo conta uma vez
             </p>
           </div>
         </div>
@@ -96,18 +90,11 @@ export function TopMarketsRanking({
                     {item.label}
                   </span>
                   <span className="tabular-nums text-zinc-400">
-                    <strong className="text-emerald-400">
-                      {formatPercent(item.rate)}
-                    </strong>{" "}
-                    ({item.hits}/{item.total})
+                    <HitsOf hits={item.hits} total={item.total} />{" "}
+                    <strong className={rateTone(item.rate)}>{formatPercent(item.rate)}</strong>
                   </span>
                 </div>
-                <div className="h-1.5 w-full rounded-full bg-zinc-800 overflow-hidden">
-                  <div
-                    className="h-full rounded-full bg-emerald-500"
-                    style={{ width: `${Math.min(100, item.rate)}%` }}
-                  />
-                </div>
+                <SplitBar rate={item.rate} />
               </div>
             ))}
           </div>

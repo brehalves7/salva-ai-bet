@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { GitCompareArrows } from "lucide-react";
-import { HitsMisses, ProfitCell, RateBar } from "@/components/analytics/GroupStats";
+import { ExposureText, HitsMisses, ProfitCell, RateBar } from "@/components/analytics/GroupStats";
 import type { XRayGroup } from "@/lib/analytics/xray";
 import { cn } from "@/lib/utils";
 
@@ -79,12 +79,9 @@ export function LineComparison({
               >
                 <div className="min-w-0">
                   <p className="break-words text-sm font-semibold text-zinc-100">{group.label}</p>
-                  <p className="mt-0.5">
-                    <span className="text-xs tabular-nums text-zinc-500">
-                      {group.entries} {group.entries === 1 ? "entrada" : "entradas"}
-                      {" · "}
-                    </span>
+                  <p className="mt-0.5 flex flex-wrap gap-x-3 gap-y-0.5">
                     <HitsMisses stats={group} />
+                    <ExposureText stats={group} />
                   </p>
                 </div>
                 <RateBar stats={group} />

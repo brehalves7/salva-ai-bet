@@ -1,11 +1,13 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { MarketCategory } from "@prisma/client";
 import Link from "next/link";
 import { Plus, Radar } from "lucide-react";
 import { selectionOutcome, ticketOutcome } from "@/lib/metrics";
 import type { BankrollView, BetView } from "@/lib/view-types";
+import { toTickets } from "@/lib/analytics/tickets";
+import { todayByTeam, todayWithHistory, toTodayMatches } from "@/lib/analytics/today";
 import { BankrollSwitcher } from "@/components/bets/BankrollSwitcher";
 import { normalizeEntityName } from "@/lib/normalize";
 import {
@@ -13,14 +15,18 @@ import {
   groupByLine,
   groupByPlayer,
   groupByStat,
+  groupByTeam,
+  indexTeams,
   lineQueryOf,
   matchesLine,
   matchesOutcome,
   parseLineQuery,
+  playerAverages,
   sortGroups,
   STAT_KEYS,
   STAT_LABELS,
   toXRayEntries,
+  uniquePicks,
   type XRayGroup,
 } from "@/lib/analytics/xray";
 import {
@@ -29,6 +35,7 @@ import {
   type XRayFilters,
 } from "@/components/analytics/XRayFilterBar";
 import { LineComparison, type CompareBy } from "@/components/analytics/LineComparison";
+import { PlayerAveragesPanel } from "@/components/analytics/PlayerAveragesPanel";
 import { PlayerRanking } from "@/components/analytics/PlayerRanking";
 import { ProbabilityCards } from "@/components/analytics/ProbabilityCards";
 import {
@@ -36,18 +43,49 @@ import {
   type RankingItem,
 } from "@/components/analytics/TopMarketsRanking";
 import { SelectionHistoryTable } from "@/components/analytics/SelectionHistoryTable";
+import { TeamFunnel } from "@/components/analytics/TeamFunnel";
+import { TicketsFunnel } from "@/components/analytics/TicketsFunnel";
+import { TodayPanel, type TodayState } from "@/components/analytics/TodayPanel";
+import type { ListMatchesResult } from "@/lib/sports-providers/service";
 
 const LINE_MODE_SUFFIX = { EXACT: "", GTE: " ou maior", LTE: " ou menor" } as const;
+
+/** Início do período em ms; "Tudo" não corta nada. */
+const periodStart = (period: XRayFilters["period"], now: number) =>
+  period === "ALL" ? -Infinity : now - { "7D": 7, "30D": 30, "90D": 90 }[period] * 86_400_000;
+
+/** Agenda do dia pela rota do Radar: cache, cota e modo demonstração já tratados lá. */
+function useTodayMatches(enabled: boolean): TodayState {
+  const [state, setState] = useState<TodayState>({ status: "loading" });
+  useEffect(() => {
+    if (!enabled) return;
+    const controller = new AbortController();
+    fetch("/api/sports/matches", { signal: controller.signal })
+      .then(async (res) => {
+        if (!res.ok) throw new Error("agenda indisponível");
+        const { matches } = (await res.json()) as ListMatchesResult;
+        setState({ status: "ready", matches, demo: matches.some((m) => m.isMock) });
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setState({ status: "error" });
+      });
+    return () => controller.abort();
+  }, [enabled]);
+  return state;
+}
 
 export function XRayView({
   bets,
   bankrolls = [],
   activeBankrollId = "",
+  rosterTeams,
 }: {
   bets: BetView[];
   bankrolls?: BankrollView[];
   /** Id da banca ativa ou ALL_BANKROLLS. */
   activeBankrollId?: string;
+  /** Jogador normalizado → time, dos elencos já em cache. */
+  rosterTeams?: Record<string, string>;
 }) {
   const [filters, setFilters] = useState<XRayFilters>(DEFAULT_FILTERS);
   const [compareBy, setCompareBy] = useState<CompareBy>("LINE");
@@ -55,22 +93,28 @@ export function XRayView({
   const [now] = useState(() => Date.now());
 
   const entries = useMemo(() => toXRayEntries(bets), [bets]);
+  const teamIndex = useMemo(() => indexTeams(entries, rosterTeams), [entries, rosterTeams]);
+  const todayState = useTodayMatches(bets.length > 0);
 
   const options = useMemo(() => {
     const present = new Set(entries.map((e) => e.stat));
     return {
       stats: STAT_KEYS.filter((stat) => present.has(stat)),
       players: groupByPlayer(entries)
-        .map((g) => ({ key: g.key, label: g.label, count: g.entries }))
+        .map((g) => ({ key: g.key, label: g.label, count: g.picks }))
+        .sort((a, b) => a.label.localeCompare(b.label, "pt-BR")),
+      teams: groupByTeam(entries, teamIndex)
+        .map((g) => ({ key: g.key, label: g.label, count: g.picks }))
         .sort((a, b) => a.label.localeCompare(b.label, "pt-BR")),
     };
-  }, [entries]);
+  }, [entries, teamIndex]);
 
   // Trocar de banca pode tirar da lista o jogador ou mercado escolhido.
   const active = useMemo<XRayFilters>(
     () => ({
       ...filters,
       player: options.players.some((p) => p.key === filters.player) ? filters.player : "ALL",
+      team: options.teams.some((t) => t.key === filters.team) ? filters.team : "ALL",
       stat: filters.stat !== "ALL" && options.stats.includes(filters.stat) ? filters.stat : "ALL",
     }),
     [filters, options]
@@ -78,31 +122,12 @@ export function XRayView({
 
   const query = useMemo(() => parseLineQuery(active.lineQuery), [active.lineQuery]);
 
-  /** Todos os filtros menos mercado, linha buscada e resultado. */
-  const contextEntries = useMemo(() => {
-    const normalizedQuery = normalizeEntityName(active.entityQuery);
-
-    return entries.filter(({ sel, playerKey, odd }) => {
-      if (normalizedQuery) {
-        const haystacks = [
-          sel.normalizedTeamName ?? "",
-          sel.normalizedPlayerName ?? "",
-          normalizeEntityName(sel.matchName),
-          normalizeEntityName(sel.market),
-        ];
-        if (!haystacks.some((text) => text.includes(normalizedQuery))) {
-          return false;
-        }
-      }
-
+  /** Categoria, período e odd: o que vale também para as médias de comparação. */
+  const broadEntries = useMemo(() => {
+    return entries.filter(({ sel, odd }) => {
       if (active.category !== "ALL" && sel.marketCategory !== active.category) return false;
-      if (active.player !== "ALL" && playerKey !== active.player) return false;
 
-      if (active.period !== "ALL") {
-        const days = active.period === "7D" ? 7 : active.period === "30D" ? 30 : 90;
-        const cutoff = now - days * 24 * 60 * 60 * 1000;
-        if (new Date(sel.createdAt).getTime() < cutoff) return false;
-      }
+      if (new Date(sel.createdAt).getTime() < periodStart(active.period, now)) return false;
 
       if (active.oddRange !== "ALL") {
         if (odd === null) return false;
@@ -113,7 +138,39 @@ export function XRayView({
 
       return true;
     });
-  }, [entries, active, now]);
+  }, [entries, active.category, active.period, active.oddRange, now]);
+
+  /** Todos os filtros menos mercado, linha buscada e resultado. */
+  const contextEntries = useMemo(() => {
+    const normalizedQuery = normalizeEntityName(active.entityQuery);
+
+    return broadEntries.filter((entry) => {
+      const { sel, playerKey } = entry;
+      if (active.player !== "ALL" && playerKey !== active.player) return false;
+      if (active.team !== "ALL" && !teamIndex.teamsOf(entry).some((t) => t.key === active.team)) return false;
+      if (!normalizedQuery) return true;
+      const haystacks = [
+        sel.normalizedTeamName ?? "",
+        sel.normalizedPlayerName ?? "",
+        normalizeEntityName(sel.matchName),
+        normalizeEntityName(sel.market),
+      ];
+      return haystacks.some((text) => text.includes(normalizedQuery));
+    });
+  }, [broadEntries, active.entityQuery, active.player, active.team, teamIndex]);
+
+  // A média ignora o jogador e o nome buscados; senão cada um seria comparado só consigo mesmo.
+  const averages = useMemo(
+    () =>
+      playerAverages(
+        broadEntries.filter(
+          (e) =>
+            (active.stat === "ALL" || e.stat === active.stat) &&
+            (!query || matchesLine(e, query, active.lineMode))
+        )
+      ),
+    [broadEntries, query, active.stat, active.lineMode]
+  );
 
   const scopedEntries = useMemo(
     () =>
@@ -125,6 +182,32 @@ export function XRayView({
     [contextEntries, query, active.stat, active.lineMode]
   );
 
+  // Os filtros escolhem os bilhetes; o placar de cada um conta sempre todas as pernas.
+  const tickets = useMemo(() => toTickets(bets, entries), [bets, entries]);
+  const scopedTickets = useMemo(() => {
+    const ids = new Set(scopedEntries.map((e) => e.bet.id));
+    // Bilhete sem perna gravada não tem jogador, mercado nem odd para filtrar: só o período vale para ele.
+    const onlyPeriod =
+      !query &&
+      !active.entityQuery.trim() &&
+      active.category === "ALL" &&
+      active.stat === "ALL" &&
+      active.player === "ALL" &&
+      active.team === "ALL" &&
+      active.oddRange === "ALL";
+    const cutoff = periodStart(active.period, now);
+    return tickets.filter((t) =>
+      t.bet.selections.length === 0
+        ? onlyPeriod && new Date(t.bet.createdAt).getTime() >= cutoff
+        : ids.has(t.bet.id)
+    );
+  }, [tickets, scopedEntries, query, active, now]);
+  const visibleBetIds = useMemo(() => {
+    const ids = scopedEntries.filter((e) => matchesOutcome(e.outcome, active.outcome)).map((e) => e.bet.id);
+    const withoutLegs = scopedTickets.filter((t) => t.bet.selections.length === 0).map((t) => t.bet.id);
+    return new Set(active.outcome === "ALL" ? [...ids, ...withoutLegs] : ids);
+  }, [scopedEntries, scopedTickets, active.outcome]);
+
   const visibleSelections = useMemo(
     () => scopedEntries.filter((e) => matchesOutcome(e.outcome, active.outcome)).map((e) => e.sel),
     [scopedEntries, active.outcome]
@@ -132,11 +215,11 @@ export function XRayView({
 
   const funnel = useMemo(() => {
     // As taxas usam acertos e erros; o resultado escolhido só define quem aparece.
-    const visible = (groups: XRayGroup[]) =>
+    const visible = <T extends XRayGroup>(groups: T[]) =>
       sortGroups(
         groups.filter(
           (g) =>
-            g.entries >= active.minEntries &&
+            g.picks >= active.minEntries &&
             g.items.some((e) => matchesOutcome(e.outcome, active.outcome))
         ),
         active.sort
@@ -166,6 +249,8 @@ export function XRayView({
             : []
       ),
       players: visible(groupByPlayer(scopedEntries)),
+      teams: visible(groupByTeam(scopedEntries, teamIndex)),
+      withoutTeam: scopedEntries.filter((e) => teamIndex.teamsOf(e).length === 0).length,
       withoutPlayer: scopedEntries.filter(
         (e) => !e.playerKey && matchesOutcome(e.outcome, active.outcome)
       ).length,
@@ -175,7 +260,22 @@ export function XRayView({
           }`
         : stat && STAT_LABELS[stat],
     };
-  }, [contextEntries, scopedEntries, query, active, compareBy]);
+  }, [contextEntries, scopedEntries, query, active, compareBy, teamIndex]);
+
+  const today = useMemo(
+    () => toTodayMatches(todayState.status === "ready" ? todayState.matches : []),
+    [todayState]
+  );
+  const playingToday = useMemo(() => todayByTeam(today), [today]);
+  // A agenda cruza com o histórico inteiro da banca: escolher um time não pode esconder os outros jogos.
+  const todayGames = useMemo(
+    () => todayWithHistory(today, groupByTeam(entries, teamIndex)),
+    [today, entries, teamIndex]
+  );
+  const toggleTeam = (team: string) =>
+    setFilters({ ...active, player: "ALL", team: active.team === team ? "ALL" : team });
+  const togglePlayer = (player: string) =>
+    setFilters({ ...active, player: active.player === player ? "ALL" : player });
 
   const pickLine = (group: XRayGroup) => {
     const sample = group.items[0];
@@ -220,17 +320,19 @@ export function XRayView({
     ).length;
 
     // Ranking de categorias
+    // Rankings contam a mesma aposta no mesmo jogo uma vez só.
+    const settledPicks = uniquePicks(scopedEntries).filter((p) => p.outcome !== null);
     const marketMap = new Map<
       MarketCategory,
       { hits: number; total: number }
     >();
-    for (const sel of settledSelections) {
+    for (const { entries: [{ sel }], outcome } of settledPicks) {
       const current = marketMap.get(sel.marketCategory) ?? {
         hits: 0,
         total: 0,
       };
       current.total += 1;
-      if (selectionOutcome(sel.status) === "hit") current.hits += 1;
+      if (outcome === "hit") current.hits += 1;
       marketMap.set(sel.marketCategory, current);
     }
 
@@ -246,12 +348,12 @@ export function XRayView({
 
     // Ranking de times & jogadores normalizados
     const entityMap = new Map<string, { hits: number; total: number }>();
-    for (const sel of settledSelections) {
+    for (const { entries: [{ sel }], outcome } of settledPicks) {
       const entityKey = sel.normalizedPlayerName || sel.normalizedTeamName;
       if (!entityKey) continue;
       const current = entityMap.get(entityKey) ?? { hits: 0, total: 0 };
       current.total += 1;
-      if (selectionOutcome(sel.status) === "hit") current.hits += 1;
+      if (outcome === "hit") current.hits += 1;
       entityMap.set(entityKey, current);
     }
 
@@ -273,6 +375,8 @@ export function XRayView({
       ticketHits,
       ticketTotal,
       multiLegLossCount,
+      uniqueHits: settledPicks.filter((p) => p.outcome === "hit").length,
+      uniqueTotal: settledPicks.length,
       marketRanking,
       entityRanking,
     };
@@ -327,6 +431,7 @@ export function XRayView({
         onReset={() => setFilters(DEFAULT_FILTERS)}
         statOptions={options.stats}
         playerOptions={options.players}
+        teamOptions={options.teams}
       />
 
       <ProbabilityCards
@@ -337,6 +442,28 @@ export function XRayView({
         ticketHits={analytics.ticketHits}
         ticketTotal={analytics.ticketTotal}
         multiLegLossCount={analytics.multiLegLossCount}
+        uniqueHits={analytics.uniqueHits}
+        uniqueTotal={analytics.uniqueTotal}
+      />
+
+      <TodayPanel
+        state={todayState}
+        games={todayGames}
+        onPickTeam={toggleTeam}
+        onPickPlayer={(player) => setFilters({ ...active, team: "ALL", player: active.player === player ? "ALL" : player })}
+      />
+
+      <TicketsFunnel tickets={scopedTickets} visibleIds={visibleBetIds} />
+
+      <TeamFunnel
+        teams={funnel.teams}
+        today={playingToday}
+        outcome={active.outcome}
+        activeTeam={active.team}
+        activePlayer={active.player}
+        withoutTeam={funnel.withoutTeam}
+        onPickTeam={toggleTeam}
+        onPickPlayer={togglePlayer}
       />
 
       <LineComparison
@@ -347,8 +474,24 @@ export function XRayView({
         onPick={pickLine}
       />
 
+      <PlayerAveragesPanel
+        averages={averages}
+        activePlayer={active.player}
+        activeStat={query?.stat ?? (active.stat === "ALL" ? null : active.stat)}
+        onPickStat={(stat) =>
+          setFilters({
+            ...active,
+            stat: (query?.stat ?? active.stat) === stat ? "ALL" : stat,
+            // O mercado escrito na busca sai do texto; o valor fica.
+            lineQuery: query ? formatLineValue(query) : "",
+          })
+        }
+        onPickPlayer={togglePlayer}
+      />
+
       <PlayerRanking
         players={funnel.players}
+        averages={averages}
         scopeLabel={funnel.scopeLabel}
         outcome={active.outcome}
         withoutPlayer={funnel.withoutPlayer}

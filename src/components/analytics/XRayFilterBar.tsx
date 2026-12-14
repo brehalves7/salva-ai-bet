@@ -30,6 +30,8 @@ export interface XRayFilters {
   lineMode: LineMatchMode;
   /** Nome normalizado do jogador ou "ALL". */
   player: string;
+  /** Chave do time (`TeamRef.key`) ou "ALL". */
+  team: string;
   outcome: OutcomeFilter;
   sort: XRaySort;
   minEntries: number;
@@ -44,6 +46,7 @@ export const DEFAULT_FILTERS: XRayFilters = {
   lineQuery: "",
   lineMode: "EXACT",
   player: "ALL",
+  team: "ALL",
   outcome: "ALL",
   sort: "RATE_DESC",
   minEntries: 1,
@@ -56,6 +59,7 @@ interface XRayFilterBarProps {
   /** Só os mercados que existem nas apostas do usuário. */
   statOptions: StatKey[];
   playerOptions: { key: string; label: string; count: number }[];
+  teamOptions: { key: string; label: string; count: number }[];
 }
 
 export const MARKET_CATEGORY_LABELS: Record<MarketCategory | "ALL", string> = {
@@ -109,6 +113,7 @@ export function XRayFilterBar({
   onReset,
   statOptions,
   playerOptions,
+  teamOptions,
 }: XRayFilterBarProps) {
   const set = (patch: Partial<XRayFilters>) => onChange({ ...filters, ...patch });
   const hasActiveFilters = (Object.keys(DEFAULT_FILTERS) as (keyof XRayFilters)[]).some(
@@ -140,7 +145,7 @@ export function XRayFilterBar({
       </div>
 
       {/* Linha e jogador */}
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
         <label className="block min-w-0 space-y-1">
           <span className="block text-[11px] font-medium text-zinc-500">Linha ou valor</span>
           <span className="relative block">
@@ -186,6 +191,15 @@ export function XRayFilterBar({
           <option value="EXACT">Só esta linha</option>
           <option value="GTE">Esta linha ou maior</option>
           <option value="LTE">Esta linha ou menor</option>
+        </SelectField>
+
+        <SelectField label="Time" value={filters.team} onChange={(team) => set({ team })}>
+          <option value="ALL">Todos os times ({teamOptions.length})</option>
+          {teamOptions.map((t) => (
+            <option key={t.key} value={t.key}>
+              {t.label} ({t.count})
+            </option>
+          ))}
         </SelectField>
 
         <SelectField label="Jogador" value={filters.player} onChange={(player) => set({ player })}>
@@ -239,7 +253,7 @@ export function XRayFilterBar({
         </SelectField>
 
         <SelectField
-          label="Mínimo de entradas"
+          label="Mínimo de apostas únicas"
           value={filters.minEntries}
           onChange={(v) => set({ minEntries: Number(v) })}
         >

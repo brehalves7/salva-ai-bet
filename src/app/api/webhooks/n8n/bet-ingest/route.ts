@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { logServerError } from "@/lib/log";
 import prisma from "@/lib/prisma";
 import { accessDeniedMessage } from "@/lib/billing/access";
 import { resolveAccess } from "@/lib/billing/server";
@@ -233,7 +234,7 @@ export async function POST(req: NextRequest) {
     if (error instanceof BetValidationError) {
       return respond("NEEDS_INFO", `${error.message} Confira e reenvie.`, 422, { error: error.message });
     }
-    console.error("[n8n/bet-ingest] Error:", error);
+    logServerError("[n8n/bet-ingest]", error);
     return respond("INVALID", "Tive um problema para registrar agora. Tente de novo em instantes.", 500, {
       error: "Erro interno ao ingerir aposta.",
     });
